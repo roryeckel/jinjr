@@ -140,6 +140,8 @@ button:disabled {
 /* ---- Template editor (CodeMirror) ---------------------------------------- */
 .cm-editor {
   height: 100%;
+  /* On narrow screens the pane limits the height: let the editor shrink to it and scroll. */
+  min-height: 0;
   background: var(--panel);
   color: var(--ink);
   font-size: 12.5px;

@@ -19,6 +19,7 @@ import { MatrixPanel } from "./side/MatrixPanel";
 import { RunPanel } from "./side/RunPanel";
 import { TokensPanel } from "./side/TokensPanel";
 import { TracePanel } from "./side/TracePanel";
+import { Split } from "./Split";
 import { TemplateEditor } from "./TemplateEditor";
 
 function Logo() {
@@ -111,7 +112,8 @@ function Header() {
       <Logo />
       <nav className="ml-2 flex items-center gap-0.5" aria-label="Side panels">
         {nav.map((item) => (
-          <Button key={item.id} variant="ghost" active={leftTab === item.id} aria-pressed={leftTab === item.id} onClick={() => toggleLeft(item.id)}>
+          // The label is hidden on narrow screens, where the icon stands alone.
+          <Button key={item.id} variant="ghost" active={leftTab === item.id} aria-pressed={leftTab === item.id} aria-label={item.label} title={item.label} onClick={() => toggleLeft(item.id)}>
             {item.icon} <span className="hidden lg:inline">{item.label}</span>
           </Button>
         ))}
@@ -149,10 +151,10 @@ function Header() {
           {siblings.map((t) => <option key={t.name}>{t.name}</option>)}
         </select>
       )}
-      <div className="ml-auto flex items-center gap-1.5">
-        <Button onClick={() => useStore.setState({ dialog: "import" })}><Upload size={13} /> <span className="max-sm:hidden">Import</span></Button>
-        <Button onClick={() => useStore.setState({ dialog: "builder" })} title="Build a new template from a few choices"><Wand2 size={13} /> <span className="hidden xl:inline">Build</span></Button>
-        <Button onClick={() => void save()} title="Save in this browser"><Save size={13} /> <span className="hidden xl:inline">Save</span></Button>
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+        <Button aria-label="Import" title="Import a template" onClick={() => useStore.setState({ dialog: "import" })}><Upload size={13} /> <span className="max-sm:hidden">Import</span></Button>
+        <Button aria-label="Build" onClick={() => useStore.setState({ dialog: "builder" })} title="Build a new template from a few choices"><Wand2 size={13} /> <span className="hidden xl:inline">Build</span></Button>
+        <Button aria-label="Save" onClick={() => void save()} title="Save in this browser"><Save size={13} /> <span className="hidden xl:inline">Save</span></Button>
         <ExportMenu />
         <Button variant="primary" onClick={() => void share()}><Link2 size={13} /> Share</Button>
         <IconButton label="Settings" onClick={() => useStore.setState({ dialog: "settings" })}><SettingsIcon size={15} /></IconButton>
@@ -187,6 +189,9 @@ function SideTools() {
   );
 }
 
+/** Holds a pane that a component renders itself. */
+const SLOT = "min-h-0 min-w-0 lg:[&>section]:h-full";
+
 const LEFT_TITLES: Record<LeftTab, string> = { library: "Library", learn: "Learn", reference: "Reference" };
 
 export function App() {
@@ -207,25 +212,65 @@ export function App() {
   }, [theme]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    // Wide screens fit the window and the panes scroll; narrow ones stack the panes and the page scrolls.
+    <div className="flex min-h-full flex-col lg:h-full">
       <Header />
       <EngineBanner />
-      <main className="flex min-h-0 flex-1 gap-2 p-2 max-lg:flex-col max-lg:overflow-auto">
-        {leftTab && (
-          <Pane title={LEFT_TITLES[leftTab]} className="w-80 shrink-0 max-lg:h-[70vh] max-lg:w-full">
-            {leftTab === "library" && <LibraryPanel />}
-            {leftTab === "learn" && <LearnPanel />}
-            {leftTab === "reference" && <ReferencePanel />}
-          </Pane>
-        )}
-        <div className="grid min-h-0 min-w-0 flex-1 grid-cols-2 grid-rows-[minmax(0,11fr)_minmax(0,9fr)] gap-2 max-lg:flex max-lg:flex-none max-lg:flex-col">
-          <Pane title="Template" className="max-lg:h-[60vh]" actions={<span className="text-[11.5px] text-faint">Jinja2 · hover for docs</span>}>
-            <TemplateEditor lintRange={lintRange} />
-          </Pane>
-          <div className="min-h-0 min-w-0 max-lg:h-[60vh] [&>section]:h-full"><OutputView /></div>
-          <div className="min-h-0 min-w-0 max-lg:h-[60vh] [&>section]:h-full"><InputsPanel /></div>
-          <div className="min-h-0 min-w-0 max-lg:h-[60vh] [&>section]:h-full"><SideTools /></div>
-        </div>
+      <main className="flex flex-1 p-2 max-lg:flex-col max-lg:gap-2 lg:min-h-0 lg:[&>*]:flex-1">
+        <Split
+          id="side"
+          axis="x"
+          label="the side panel"
+          fixed
+          initial={320}
+          // The workspace needs room for its two columns.
+          min={[240, 568]}
+          first={
+            leftTab && (
+              <Pane title={LEFT_TITLES[leftTab]}>
+                {leftTab === "library" && <LibraryPanel />}
+                {leftTab === "learn" && <LearnPanel />}
+                {leftTab === "reference" && <ReferencePanel />}
+              </Pane>
+            )
+          }
+          // Template beside output, inputs beside tools: also the order they stack in on a narrow screen.
+          second={
+            <Split
+              id="rows"
+              axis="y"
+              label="the top and bottom rows"
+              initial={0.55}
+              min={110}
+              first={
+                <Split
+                  id="columns-top"
+                  axis="x"
+                  label="the template and the output"
+                  initial={0.5}
+                  min={280}
+                  first={
+                    <Pane title="Template" actions={<span className="text-[11.5px] text-faint">Jinja2 · hover for docs</span>}>
+                      <TemplateEditor lintRange={lintRange} />
+                    </Pane>
+                  }
+                  second={<div className={SLOT}><OutputView /></div>}
+                />
+              }
+              second={
+                <Split
+                  id="columns-bottom"
+                  axis="x"
+                  label="the inputs and the tools"
+                  initial={0.5}
+                  min={280}
+                  first={<div className={SLOT}><InputsPanel /></div>}
+                  second={<div className={SLOT}><SideTools /></div>}
+                />
+              }
+            />
+          }
+        />
       </main>
       {dialog === "import" && <ImportDialog onClose={close} />}
       {dialog === "builder" && <BuilderDialog onClose={close} />}

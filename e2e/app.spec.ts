@@ -199,6 +199,330 @@ test("a share link with the wrong shape opens with defaults instead of a blank p
   expect(errors).toEqual([]);
 });
 
+/** The pane with this title. */
+const pane = (page: Page, title: string) => page.locator("main section", { has: page.getByRole("heading", { name: title }) });
+const box = async (page: Page, title: string) => (await pane(page, title).boundingBox())!;
+
+/** Presses the mouse on the middle of a divider, moves it by (dx, dy), and lets go. */
+async function dragBar(page: Page, name: string, dx: number, dy: number) {
+  const at = (await page.getByRole("separator", { name }).boundingBox())!;
+  const x = at.x + at.width / 2;
+  const y = at.y + at.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 });
+  // Let go without waiting for the page to draw the last move, as a quick hand does:
+  // the move and the release are sent to the browser back to back.
+  const browser = await page.context().newCDPSession(page);
+  const event = { x: x + dx, y: y + dy, button: "left" as const };
+  const moved = browser.send("Input.dispatchMouseEvent", { ...event, type: "mouseMoved", buttons: 1 });
+  await browser.send("Input.dispatchMouseEvent", { ...event, type: "mouseReleased", clickCount: 1 });
+  await moved;
+  await browser.detach();
+  // Playwright did not see that release; tell it the button is up.
+  await page.mouse.up();
+}
+const savedLayout = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("jinjr:layout") ?? "{}") as Record<string, number>);
+
+test("dragging a divider resizes the panes, and the layout is kept", async ({ page }) => {
+  const start = await box(page, "Template");
+  const columns = page.getByRole("separator", { name: "Resize the template and the output" });
+  await expect(columns).toHaveAttribute("aria-valuenow", "50");
+  // The limits a screen reader hears are the real ones: neither pane can go below 280 pixels.
+  expect(Number(await columns.getAttribute("aria-valuemin"))).toBe(Math.round((280 / (start.width * 2)) * 100));
+
+  // Dragging does not take the keyboard away from the editor.
+  await page.locator(".cm-content").first().click();
+  await dragBar(page, "Resize the template and the output", 200, 40);
+  await expect(page.locator(".cm-editor.cm-focused")).toHaveCount(1);
+  expect((await box(page, "Template")).width).toBeCloseTo(start.width + 200, 0);
+  expect((await box(page, "Output")).width).toBeCloseTo(start.width - 200, 0);
+  // Each row has its own divider: the row below is not touched.
+  expect((await box(page, "Inputs")).width).toBeCloseTo(start.width, 0);
+  expect(Number(await columns.getAttribute("aria-valuenow"))).toBeGreaterThan(55);
+  // What is saved is where the divider ended up, not where it was a moment before.
+  const room = start.width * 2;
+  expect((await savedLayout(page))["columns-top"] * room).toBeCloseTo(start.width + 200, 0);
+
+  await dragBar(page, "Resize the top and bottom rows", 30, -100);
+  expect((await box(page, "Template")).height).toBeCloseTo(start.height - 100, 0);
+  expect((await box(page, "Output")).height).toBeCloseTo(start.height - 100, 0);
+
+  await page.reload();
+  expect((await box(page, "Template")).width).toBeCloseTo(start.width + 200, 0);
+  expect((await box(page, "Template")).height).toBeCloseTo(start.height - 100, 0);
+
+  // The dividers also answer to the keyboard, and a double click puts one back for good.
+  await columns.focus();
+  await page.keyboard.press("ArrowLeft");
+  expect((await box(page, "Template")).width).toBeCloseTo(start.width + 184, 0);
+  await columns.dblclick();
+  expect((await box(page, "Template")).width).toBeCloseTo(start.width, 0);
+  expect(await savedLayout(page)).not.toHaveProperty("columns-top");
+
+  // A pane cannot be dragged out of existence, and a click that moves nothing saves nothing.
+  await dragBar(page, "Resize the template and the output", -5000, 0);
+  expect((await box(page, "Template")).width).toBe(280);
+  await dragBar(page, "Resize the inputs and the tools", 0, 0);
+  expect(await savedLayout(page)).not.toHaveProperty("columns-bottom");
+});
+
+test("the side panel opens beside the editor without rebuilding it, and its width can be dragged", async ({ page }) => {
+  // Mark the editor's element: if the layout rebuilt the editor, the mark (and the undo history) would be gone.
+  await page.locator(".cm-editor").first().evaluate((editor) => editor.setAttribute("data-same", "yes"));
+  const library = page.locator("header").getByRole("button", { name: "Library" });
+  await library.click();
+  await expect(pane(page, "Library")).toBeVisible();
+  const start = await box(page, "Library");
+  await dragBar(page, "Resize the side panel", 120, 0);
+  expect((await box(page, "Library")).width).toBeCloseTo(start.width + 120, 0);
+
+  // Closing the panel while its divider is held must not leave the page in resize mode.
+  const at = (await page.getByRole("separator", { name: "Resize the side panel" }).boundingBox())!;
+  await page.mouse.move(at.x + 4, at.y + 100);
+  await page.mouse.down();
+  await library.focus();
+  await page.keyboard.press("Enter");
+  await expect(pane(page, "Library")).toHaveCount(0);
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => document.body.style.cursor)).toBe("");
+  await expect(page.locator(".cm-editor[data-same]")).toHaveCount(1);
+
+  await library.click();
+  expect((await box(page, "Library")).width).toBeCloseTo(start.width + 120, 0);
+
+  // In a window too small for the saved width the panel is drawn narrower, but pressing a key
+  // that cannot move the divider does not replace the saved width with the narrower one.
+  const saved = (await savedLayout(page)).side;
+  await page.setViewportSize({ width: 1024, height: 768 });
+  expect((await box(page, "Library")).width).toBeLessThan(saved);
+  await page.getByRole("separator", { name: "Resize the side panel" }).focus();
+  await page.keyboard.press("ArrowRight");
+  expect((await savedLayout(page)).side).toBe(saved);
+});
+
+test("pane headers stay on one row while their controls fit", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.locator("header").getByRole("button", { name: "Library" }).click();
+  await expect(pane(page, "Library")).toBeVisible();
+  expect((await pane(page, "Tools").locator("header").boundingBox())!.height).toBeLessThan(40);
+  // Side by side, the two headers of a row are the same height.
+  await page.locator("header").getByRole("button", { name: "Library" }).click();
+  const heights = await Promise.all(["Inputs", "Tools"].map(async (title) => (await pane(page, title).locator("header").boundingBox())!.height));
+  expect(heights[0]).toBe(heights[1]);
+});
+
+test("a menu opened in a small pane is shown whole", async ({ page }) => {
+  // Make the inputs pane as short as it goes; the menu has ten entries.
+  await dragBar(page, "Resize the top and bottom rows", 0, 2000);
+  expect((await box(page, "Inputs")).height).toBeLessThan(120);
+  await page.getByRole("button", { name: "Examples" }).click();
+  const items = page.getByRole("menuitem");
+  await expect(items).toHaveCount(10);
+  for (const item of await items.all()) await expect(item).toBeInViewport({ ratio: 1 });
+  await items.last().click({ trial: true });
+  await page.keyboard.press("Escape");
+  await expect(items).toHaveCount(0);
+});
+
+test("menus work from the keyboard and stay open while something else scrolls", async ({ page }) => {
+  const exportButton = page.getByRole("button", { name: "Export" });
+  await exportButton.focus();
+  await page.keyboard.press("Enter");
+  const items = page.getByRole("menuitem");
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(items.nth(1)).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await expect(items.last()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(items).toHaveCount(0);
+  await expect(exportButton).toBeFocused();
+
+  // Tab leaves the menu and carries on from the button.
+  await page.keyboard.press("Enter");
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(items).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Share" })).toBeFocused();
+
+  // Choosing an entry with the keyboard applies it and returns to the button.
+  const examples = page.getByRole("button", { name: "Examples" });
+  await examples.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("End");
+  await expect(items.last()).toBeFocused();
+  const chosen = await items.last().innerText();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await expect(items).toHaveCount(0);
+  await expect(examples).toBeFocused();
+  expect(chosen.length).toBeGreaterThan(0);
+
+  // A pane scrolling on its own (as when a trace plays) is no reason to close a menu elsewhere.
+  await setTemplate(page, "{% for i in range(300) %}line {{ i }}\n{% endfor %}");
+  await expect(output(page)).toContainText("line 299");
+  await exportButton.click();
+  await expect(items.first()).toBeVisible();
+  await output(page).evaluate((element) => element.scrollTo(0, 400));
+  await page.waitForTimeout(200);
+  await expect(items.first()).toBeVisible();
+});
+
+test("on a phone the panes stack in reading order and nothing runs off the side", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("separator")).toHaveCount(0);
+  const titles = ["Template", "Output", "Inputs", "Tools"];
+  const tops = await Promise.all(titles.map(async (title) => (await box(page, title)).y));
+  for (let i = 1; i < tops.length; i++) expect(tops[i]).toBeGreaterThan(tops[i - 1]);
+  // The order on screen is also the order a keyboard or a screen reader goes through.
+  const headings = await page.locator("main section h2").allInnerTexts();
+  expect(headings.map((text) => titles.find((title) => text.toLowerCase().startsWith(title.toLowerCase())))).toEqual(titles);
+
+  // The page scrolls down, never sideways, and every tab is on screen without scrolling a tab strip.
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+  expect(await fits()).toBe(true);
+  for (const title of ["Inputs", "Tools"]) {
+    const header = (await pane(page, title).locator("header").boundingBox())!;
+    for (const tab of await pane(page, title).getByRole("tab").all()) {
+      const at = (await tab.boundingBox())!;
+      expect(at.x).toBeGreaterThanOrEqual(header.x);
+      expect(at.x + at.width).toBeLessThanOrEqual(header.x + header.width);
+      // Wrapped onto a row inside the header, not cut off below it.
+      expect(at.y).toBeGreaterThanOrEqual(header.y);
+      expect(at.y + at.height).toBeLessThanOrEqual(header.y + header.height);
+    }
+  }
+  // It is the page that scrolls, so the browser's own bars can hide.
+  await page.evaluate(() => window.scrollTo(0, 600));
+  expect(await page.evaluate(() => window.scrollY)).toBe(600);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  // A pane is as tall as its content: the short starter template does not get most of the screen.
+  expect((await box(page, "Template")).height).toBeLessThan(400);
+
+  // Header buttons that show only an icon here still have names.
+  await page.locator("header").first().getByRole("button", { name: "Import", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Import a chat template" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator("header").first().getByRole("button", { name: "Library", exact: true }).click();
+  await expect(pane(page, "Library")).toBeVisible();
+  await page.locator("header").first().getByRole("button", { name: "Library", exact: true }).click();
+
+  // A dialog fits the screen, and so does everything in it.
+  await page.locator("header").first().getByRole("button", { name: "Build" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  for (const part of [dialog, dialog.locator("pre"), dialog.getByRole("button", { name: "Turn markers" })]) {
+    const at = (await part.boundingBox())!;
+    expect(at.x).toBeGreaterThanOrEqual(0);
+    expect(at.x + at.width).toBeLessThanOrEqual(390);
+  }
+  await page.keyboard.press("Escape");
+
+  // Still nothing off the side on the narrowest phones.
+  await page.setViewportSize({ width: 320, height: 568 });
+  expect(await fits()).toBe(true);
+});
+
+test("on a phone stepping through a trace keeps the Step button on screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await pythonReady(page);
+  await page.getByRole("tab", { name: "Trace" }).click();
+  const step = page.getByRole("button", { name: /^Step/ });
+  await step.scrollIntoViewIfNeeded();
+  const before = await page.evaluate(() => window.scrollY);
+  for (let i = 0; i < 4; i++) await step.click();
+  await expect(step).toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
+});
+
+test("on a phone a long pane scrolls inside and keeps its footer and table header in view", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setTemplate(page, "{% for i in range(300) %}line {{ i }}\n{% endfor %}");
+  await expect(output(page)).toContainText("line 299");
+  const out = pane(page, "Output");
+  await out.scrollIntoViewIfNeeded();
+  const outer = (await out.boundingBox())!;
+  expect(outer.height).toBeLessThanOrEqual(844 * 0.8 + 1);
+  const footer = (await out.locator("footer").boundingBox())!;
+  expect(footer.y + footer.height).toBeLessThanOrEqual(outer.y + outer.height + 1);
+  // The long template scrolls inside its pane too, with the caret reachable.
+  await setTemplate(page, Array.from({ length: 200 }, (_, i) => `{# line ${i} #}`).join("\n"));
+  expect((await box(page, "Template")).height).toBeLessThanOrEqual(844 * 0.8 + 1);
+  await expect(page.locator(".cm-content").getByText("line 199")).toBeInViewport();
+
+  await page.getByRole("tab", { name: "Matrix" }).click();
+  const tools = pane(page, "Tools");
+  const head = tools.locator("thead");
+  await expect(head).toBeVisible();
+  await tools.locator("tbody tr").last().scrollIntoViewIfNeeded();
+  const toolsBox = (await tools.boundingBox())!;
+  const headBox = (await head.boundingBox())!;
+  expect(headBox.y).toBeGreaterThanOrEqual(toolsBox.y);
+  expect(headBox.y + headBox.height).toBeLessThanOrEqual(toolsBox.y + toolsBox.height);
+});
+
+/** Whether the highlighted template code is inside the visible part of the editor. */
+async function highlightShown(page: Page) {
+  const editor = (await page.getByTestId("template-editor").boundingBox())!;
+  const mark = (await page.locator(".cm-content .j-focus, .cm-content .j-step").first().boundingBox())!;
+  return mark.y >= editor.y && mark.y + mark.height <= editor.y + editor.height;
+}
+// Many templates in the wild are one very long line; the editor wraps it over dozens of rows.
+const ONE_LINE = Array.from({ length: 400 }, (_, i) => `{{ "seg${i}" }} `).join("");
+
+test("pinning output scrolls a one-line template to the code that wrote it", async ({ page }) => {
+  await setTemplate(page, ONE_LINE);
+  await pythonReady(page);
+  const piece = (text: string) => output(page).locator("[data-span]", { hasText: new RegExp(`^${text}$`) });
+  await page.getByTestId("template-editor").locator(".cm-scroller").evaluate((scroller) => scroller.scrollTo(0, 0));
+  await piece("seg399").click();
+  await expect.poll(() => highlightShown(page)).toBe(true);
+  await piece("seg0").click();
+  await expect.poll(() => highlightShown(page)).toBe(true);
+  await piece("seg200").click();
+  await expect.poll(() => highlightShown(page)).toBe(true);
+});
+
+test("on a phone, stepping through a one-line template shows the code without moving the page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setTemplate(page, ONE_LINE);
+  await pythonReady(page);
+  await page.getByRole("tab", { name: "Trace" }).click();
+  const step = page.getByRole("button", { name: /^Step/ });
+  await step.scrollIntoViewIfNeeded();
+  const before = await page.evaluate(() => window.scrollY);
+  // Go most of the way through, then check where the editor is, without leaving the step controls.
+  await page.getByRole("slider").fill("700");
+  await step.click();
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
+  await expect(page.locator(".cm-content .j-step")).toHaveCount(1);
+  await expect
+    .poll(async () => {
+      const scroller = (await page.getByTestId("template-editor").locator(".cm-scroller").boundingBox())!;
+      const mark = (await page.locator(".cm-content .j-step").first().boundingBox())!;
+      return mark.y >= scroller.y && mark.y + mark.height <= scroller.y + scroller.height;
+    })
+    .toBe(true);
+});
+
+test("on a phone, code stepped to while the editor was off screen is in view on coming back to it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Long words wrap early, which makes the height of lines the editor has not drawn hard for it to estimate.
+  const lines = Array.from({ length: 600 }, (_, i) => `{{ "row${i}" }}${" a_word_of_twenty_five_chars".repeat((i * 7) % 12)}`);
+  await setTemplate(page, lines.join("\n"));
+  await pythonReady(page);
+  await page.getByRole("tab", { name: "Trace" }).click();
+  const step = page.getByRole("button", { name: /^Step/ });
+  await step.scrollIntoViewIfNeeded();
+  await expect(page.getByTestId("template-editor")).not.toBeInViewport();
+  await page.getByRole("slider").fill("900");
+  await step.click();
+  await page.getByTestId("template-editor").scrollIntoViewIfNeeded();
+  await expect.poll(() => highlightShown(page)).toBe(true);
+});
+
 test("the builder writes a template that renders", async ({ page }) => {
   await page.locator("header").getByRole("button", { name: "Build" }).click();
   await page.getByRole("button", { name: "Header tokens" }).click();

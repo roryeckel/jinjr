@@ -1,6 +1,15 @@
 /** Small shared interface pieces. */
 import { X } from "lucide-react";
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
@@ -61,7 +70,8 @@ export function Tabs<T extends string>({
   className?: string;
 }) {
   return (
-    <div role="tablist" className={cx("flex items-center gap-0.5 overflow-x-auto", className)}>
+    // In a narrow pane (see Pane) the tabs take a row of their own, and wrap if they still do not fit.
+    <div role="tablist" className={cx("flex flex-wrap items-center gap-0.5 @max-sm:order-last @max-sm:w-full", className)}>
       {items.map((item) => (
         <button
           key={item.id}
@@ -70,7 +80,7 @@ export function Tabs<T extends string>({
           aria-selected={item.id === value}
           onClick={() => onChange(item.id)}
           className={cx(
-            "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors",
+            "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors @max-sm:px-1.5",
             item.id === value ? "bg-accent-soft text-accent" : "text-muted hover:bg-sunken hover:text-ink",
           )}
         >
@@ -158,16 +168,40 @@ export function Pane({
   className?: string;
 }) {
   return (
-    <section className={cx("flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-panel", className)}>
-      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-line px-2.5">
-        <h2 className="flex min-w-0 items-center gap-2 text-[11px] font-semibold tracking-wider text-muted uppercase">
+    // On narrow screens a pane is as tall as its content, up to most of the screen (measured with the
+    // browser's bars showing, so it does not change size as they hide), and its content scrolls beyond that.
+    <section
+      className={cx(
+        "flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-panel max-lg:max-h-[80svh]",
+        className,
+      )}
+    >
+      {/*
+        The controls wrap onto more rows when the pane is too narrow for one. In a
+        pane about as narrow as a phone each control is placed on its own (`contents`), so the title
+        shares its row with whatever fits and tabs go below. The header measures
+        itself for this (`@container`); the whole pane does not, because that would
+        confine the editor's tooltips to the pane in some browsers.
+      */}
+      <header className="@container flex min-h-9 shrink-0 flex-wrap items-center justify-end gap-x-2 border-b border-line px-2.5 py-[2.5px]">
+        <h2 className="mr-auto flex h-7 min-w-0 items-center gap-2 text-[11px] font-semibold tracking-wider whitespace-nowrap text-muted uppercase">
           {title}
         </h2>
-        <div className="ml-auto flex min-w-0 items-center gap-1.5 overflow-x-auto">{actions}</div>
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-1.5 @max-sm:contents">{actions}</div>
       </header>
-      <div className="min-h-0 flex-1">{children}</div>
+      {/* A column on narrow screens, so content shrinks to the height limit and scrolls inside, keeping toolbars and footers in view. */}
+      <div className="min-h-0 flex-1 max-lg:flex max-lg:flex-col max-lg:[&>*]:min-h-0">{children}</div>
     </section>
   );
+}
+
+/** Scrolls `element` into view inside `scroller` only, leaving the page and other panes where they are. */
+export function revealIn(scroller: HTMLElement | null, element: Element | null | undefined, margin = 0) {
+  if (!scroller || !element) return;
+  const box = scroller.getBoundingClientRect();
+  const at = element.getBoundingClientRect();
+  if (at.top < box.top + margin) scroller.scrollTop -= box.top + margin - at.top;
+  else if (at.bottom > box.bottom - margin) scroller.scrollTop += at.bottom - (box.bottom - margin);
 }
 
 export function Dialog({
@@ -188,7 +222,7 @@ export function Dialog({
   }, [onClose]);
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-[8vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-[8vh] max-sm:p-2 max-sm:pt-3"
       onMouseDown={(event) => event.target === event.currentTarget && onClose()}
     >
       <div
@@ -209,7 +243,11 @@ export function Dialog({
   );
 }
 
-/** A button that opens a small menu below it. */
+/**
+ * A button that opens a small menu next to it. The menu is drawn over the page,
+ * not inside the button's pane, so a small or scrolling pane cannot cut it off.
+ * It takes the focus while open: arrow keys move through it, Escape or Tab leave it.
+ */
 export function Menu({
   label,
   children,
@@ -220,36 +258,83 @@ export function Menu({
   align?: "left" | "right";
 }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const anchor = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  /** Closes the menu and puts the focus back on its button, where the keyboard left off. */
+  const leave = () => {
+    setOpen(false);
+    anchor.current?.querySelector("button")?.focus();
+  };
   useEffect(() => {
     if (!open) return;
-    const onDown = (event: MouseEvent) => {
-      if (!ref.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
-    window.addEventListener("mousedown", onDown);
+    const within = (target: EventTarget | null) =>
+      target instanceof Node && Boolean(menu.current?.contains(target) || anchor.current?.contains(target));
+    const close = () => setOpen(false);
+    const onDown = (event: PointerEvent) => !within(event.target) && close();
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && leave();
+    // The menu does not follow its button, so it closes when the button is scrolled away from under it.
+    const onScroll = (event: Event) => event.target instanceof Node && event.target.contains(anchor.current) && close();
+    window.addEventListener("pointerdown", onDown, true);
     window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", close);
     return () => {
-      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("pointerdown", onDown, true);
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", close);
     };
   }, [open]);
+  // Place the menu under the button, or above it when it only fits there, and keep it on screen.
+  useLayoutEffect(() => {
+    const list = menu.current;
+    if (!open || !list || !anchor.current) return;
+    const button = anchor.current.getBoundingClientRect();
+    const margin = 8;
+    const gap = 4;
+    const below = innerHeight - button.bottom - gap - margin;
+    const above = button.top - gap - margin;
+    const up = list.scrollHeight > below && above > below;
+    const left = align === "right" ? button.right - list.offsetWidth : button.left;
+    list.style.left = `${Math.max(margin, Math.min(left, innerWidth - list.offsetWidth - margin))}px`;
+    list.style.top = up ? "" : `${button.bottom + gap}px`;
+    list.style.bottom = up ? `${innerHeight - button.top + gap}px` : "";
+    list.style.maxHeight = `${Math.max(up ? above : below, 96)}px`;
+    list.style.visibility = "visible";
+    list.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [open, align]);
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const go = (index: number) => {
+      items[(index + items.length) % items.length]?.focus();
+      event.preventDefault();
+    };
+    if (event.key === "ArrowDown") go(at + 1);
+    else if (event.key === "ArrowUp") go(at - 1);
+    else if (event.key === "Home") go(0);
+    else if (event.key === "End") go(-1);
+    // Tab goes on from the button, as if the menu had not been in the way.
+    else if (event.key === "Tab") leave();
+  };
   return (
-    <div ref={ref} className="relative">
+    <div ref={anchor} className="relative">
       <Button aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         {label}
       </Button>
-      {open && (
-        <div
-          role="menu"
-          className={cx(
-            "absolute z-40 mt-1 min-w-56 rounded-lg border border-line bg-panel p-1 shadow-xl",
-            align === "right" ? "right-0" : "left-0",
-          )}
-        >
-          {children(() => setOpen(false))}
-        </div>
-      )}
+      {open &&
+        createPortal(
+          <div
+            ref={menu}
+            role="menu"
+            style={{ visibility: "hidden" }}
+            className="fixed z-40 max-w-[calc(100vw-1rem)] min-w-56 overflow-y-auto rounded-lg border border-line bg-panel p-1 shadow-xl"
+            onKeyDown={onKeyDown}
+          >
+            {children(leave)}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

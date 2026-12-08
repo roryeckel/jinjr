@@ -5,7 +5,7 @@ import type { TraceEvent } from "../../core/decode";
 import type { LexResult, StmtSeg } from "../../core/lexer";
 import type { Trace } from "../../core/trace";
 import { useActiveResult, useStore } from "../../state/store";
-import { Badge, Button, cx, Empty, IconButton } from "../kit";
+import { Badge, Button, cx, Empty, IconButton, revealIn } from "../kit";
 
 const clip = (text: string, n = 70) => (text.length > n ? `${text.slice(0, n)}…` : text);
 const show = (text: string) => JSON.stringify(text).slice(1, -1);
@@ -54,7 +54,7 @@ export function TracePanel() {
   }, [playing, total]);
 
   useEffect(() => {
-    list.current?.querySelector('[aria-current="step"]')?.scrollIntoView({ block: "nearest" });
+    revealIn(list.current, list.current?.querySelector('[aria-current="step"]'));
   }, [step]);
 
   // Leaving the tab or losing the trace ends stepping.

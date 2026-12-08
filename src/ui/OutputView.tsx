@@ -11,7 +11,7 @@ import { findTokens, type TokenMatch } from "../core/tokens";
 import type { Trace } from "../core/trace";
 import { ENGINE_LABELS, ENGINE_NOTES, type EngineId } from "../engines/types";
 import { useActiveResult, useStore, type EnginePref } from "../state/store";
-import { Badge, Button, copyText, cx, IconButton, Pane, Toggle } from "./kit";
+import { Badge, Button, copyText, cx, IconButton, Pane, revealIn, Toggle } from "./kit";
 
 interface Piece {
   start: number;
@@ -273,7 +273,8 @@ export function OutputView() {
   // Bring the matching output into view when code is selected in the editor or a step is taken.
   useEffect(() => {
     const selector = current !== null ? `[data-span="${current}"]` : pinned?.from === "editor" ? `[data-seg="${pinned.seg}"]` : null;
-    if (selector) box.current?.querySelector(selector)?.scrollIntoView({ block: "nearest" });
+    // Inside this pane only: on a narrow screen the page must not jump away from the control that was pressed.
+    if (selector) revealIn(box.current, box.current?.querySelector(selector), 4);
   }, [pinned, current]);
 
   const onPointer = (event: React.MouseEvent, pin: boolean) => {

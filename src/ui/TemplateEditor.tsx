@@ -265,6 +265,35 @@ function computeOverlay(lintRange: [number, number] | null): Overlay {
   return overlay;
 }
 
+/**
+ * Scrolls the editor, and nothing around it, until the code at `from` is in view: on a narrow
+ * screen the page must not jump away from the Step button or the output that was pressed.
+ * Works from where the code is drawn rather than from its line, because a whole template is
+ * often one line wrapped over many rows. Returns false when the code is not drawn yet, so its
+ * place was a guess and is worth another look once the editor has drawn it.
+ */
+function reveal(view: EditorView, from: number, to: number): boolean {
+  if (from > view.state.doc.length) return true;
+  const scroller = view.scrollDOM;
+  const box = scroller.getBoundingClientRect();
+  const margin = Math.min(48, scroller.clientHeight / 4);
+  const drawn = (pos: number) => view.visibleRanges.some((range) => range.from <= pos && pos <= range.to);
+  const start = drawn(from) ? view.coordsAtPos(from, 1) : null;
+  if (!start) {
+    const line = view.lineBlockAt(from);
+    const within = line.length ? (from - line.from) / line.length : 0;
+    scroller.scrollTop = view.documentPadding.top + line.top + within * line.height - scroller.clientHeight / 2;
+    return false;
+  }
+  // Show all of the code when it fits, and its start when it does not.
+  const end = drawn(to) ? view.coordsAtPos(Math.min(to, view.state.doc.length), -1) : null;
+  const room = scroller.clientHeight - 2 * margin;
+  const bottom = end && end.bottom - start.top <= room ? end.bottom : start.bottom;
+  if (start.top < box.top + margin) scroller.scrollTop -= box.top + margin - start.top;
+  else if (bottom > box.bottom - margin) scroller.scrollTop += bottom - (box.bottom - margin);
+  return true;
+}
+
 export function TemplateEditor({ lintRange = null }: { lintRange?: [number, number] | null }) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -319,6 +348,16 @@ export function TemplateEditor({ lintRange = null }: { lintRange?: [number, numb
     viewRef.current = view;
 
     const refresh = () => view.dispatch({ effects: setOverlay.of(computeOverlay(lintRef.current)) });
+    // Code still to be brought into view. The editor draws only the part of a long template
+    // that is on screen, so the first scroll can be a guess: look again over the next frames.
+    let wanted: [number, number] | null = null;
+    let frame = 0;
+    const bring = (tries = 3) => {
+      cancelAnimationFrame(frame);
+      if (!wanted) return;
+      if (reveal(view, wanted[0], wanted[1])) wanted = null;
+      else if (tries > 0) frame = requestAnimationFrame(() => bring(tries - 1));
+    };
     const unsubscribe = useStore.subscribe((state, previous) => {
       // Templates loaded from elsewhere (import, lessons, the builder) replace the document.
       if (state.ws.template !== previous.ws.template && state.ws.template !== view.state.doc.toString()) {
@@ -340,14 +379,16 @@ export function TemplateEditor({ lintRange = null }: { lintRange?: [number, numb
             : state.pinned !== previous.pinned && state.pinned && state.pinned.from !== "editor"
               ? segRange(state.analysis.lexed.segments[state.pinned.seg])
               : null;
-        if (target && target[0] <= view.state.doc.length) {
-          view.dispatch({ effects: EditorView.scrollIntoView(target[0], { y: "nearest", yMargin: 48 }) });
+        if (state.step !== previous.step || state.pinned !== previous.pinned) {
+          wanted = target;
+          bring();
         }
       }
     });
     refresh();
     return () => {
       unsubscribe();
+      cancelAnimationFrame(frame);
       view.destroy();
       viewRef.current = null;
     };
@@ -360,5 +401,5 @@ export function TemplateEditor({ lintRange = null }: { lintRange?: [number, numb
     }
   }, [lintRange]);
 
-  return <div ref={host} className="h-full min-h-0 overflow-hidden" data-testid="template-editor" />;
+  return <div ref={host} className="h-full min-h-0 overflow-hidden max-lg:flex max-lg:flex-col" data-testid="template-editor" />;
 }
