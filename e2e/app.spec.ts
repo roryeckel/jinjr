@@ -228,15 +228,18 @@ test("dragging a divider resizes the panes, and the layout is kept", async ({ pa
   const start = await box(page, "Template");
   const columns = page.getByRole("separator", { name: "Resize the template and the output" });
   await expect(columns).toHaveAttribute("aria-valuenow", "50");
+  // The limits a screen reader hears are the real ones: neither pane can go below 280 pixels.
+  expect(Number(await columns.getAttribute("aria-valuemin"))).toBe(Math.round((280 / (start.width * 2)) * 100));
 
+  // Dragging does not take the keyboard away from the editor.
+  await page.locator(".cm-content").first().click();
   await dragBar(page, "Resize the template and the output", 200, 40);
+  await expect(page.locator(".cm-editor.cm-focused")).toHaveCount(1);
   expect((await box(page, "Template")).width).toBeCloseTo(start.width + 200, 0);
   expect((await box(page, "Output")).width).toBeCloseTo(start.width - 200, 0);
   // Each row has its own divider: the row below is not touched.
   expect((await box(page, "Inputs")).width).toBeCloseTo(start.width, 0);
   expect(Number(await columns.getAttribute("aria-valuenow"))).toBeGreaterThan(55);
-  // No text was selected on the way.
-  expect(await page.evaluate(() => String(getSelection()))).toBe("");
   // What is saved is where the divider ended up, not where it was a moment before.
   const room = start.width * 2;
   expect((await savedLayout(page))["columns-top"] * room).toBeCloseTo(start.width + 200, 0);
@@ -287,6 +290,26 @@ test("the side panel opens beside the editor without rebuilding it, and its widt
 
   await library.click();
   expect((await box(page, "Library")).width).toBeCloseTo(start.width + 120, 0);
+
+  // In a window too small for the saved width the panel is drawn narrower, but pressing a key
+  // that cannot move the divider does not replace the saved width with the narrower one.
+  const saved = (await savedLayout(page)).side;
+  await page.setViewportSize({ width: 1024, height: 768 });
+  expect((await box(page, "Library")).width).toBeLessThan(saved);
+  await page.getByRole("separator", { name: "Resize the side panel" }).focus();
+  await page.keyboard.press("ArrowRight");
+  expect((await savedLayout(page)).side).toBe(saved);
+});
+
+test("pane headers stay on one row while their controls fit", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.locator("header").getByRole("button", { name: "Library" }).click();
+  await expect(pane(page, "Library")).toBeVisible();
+  expect((await pane(page, "Tools").locator("header").boundingBox())!.height).toBeLessThan(40);
+  // Side by side, the two headers of a row are the same height.
+  await page.locator("header").getByRole("button", { name: "Library" }).click();
+  const heights = await Promise.all(["Inputs", "Tools"].map(async (title) => (await pane(page, title).locator("header").boundingBox())!.height));
+  expect(heights[0]).toBe(heights[1]);
 });
 
 test("a menu opened in a small pane is shown whole", async ({ page }) => {
@@ -302,6 +325,51 @@ test("a menu opened in a small pane is shown whole", async ({ page }) => {
   await expect(items).toHaveCount(0);
 });
 
+test("menus work from the keyboard and stay open while something else scrolls", async ({ page }) => {
+  const exportButton = page.getByRole("button", { name: "Export" });
+  await exportButton.focus();
+  await page.keyboard.press("Enter");
+  const items = page.getByRole("menuitem");
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(items.nth(1)).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await expect(items.last()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(items).toHaveCount(0);
+  await expect(exportButton).toBeFocused();
+
+  // Tab leaves the menu and carries on from the button.
+  await page.keyboard.press("Enter");
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(items).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Share" })).toBeFocused();
+
+  // Choosing an entry with the keyboard applies it and returns to the button.
+  const examples = page.getByRole("button", { name: "Examples" });
+  await examples.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("End");
+  await expect(items.last()).toBeFocused();
+  const chosen = await items.last().innerText();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await expect(items).toHaveCount(0);
+  await expect(examples).toBeFocused();
+  expect(chosen.length).toBeGreaterThan(0);
+
+  // A pane scrolling on its own (as when a trace plays) is no reason to close a menu elsewhere.
+  await setTemplate(page, "{% for i in range(300) %}line {{ i }}\n{% endfor %}");
+  await expect(output(page)).toContainText("line 299");
+  await exportButton.click();
+  await expect(items.first()).toBeVisible();
+  await output(page).evaluate((element) => element.scrollTo(0, 400));
+  await page.waitForTimeout(200);
+  await expect(items.first()).toBeVisible();
+});
+
 test("on a phone the panes stack in reading order and nothing runs off the side", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("separator")).toHaveCount(0);
@@ -315,20 +383,58 @@ test("on a phone the panes stack in reading order and nothing runs off the side"
   // The page scrolls down, never sideways, and every tab is on screen without scrolling a tab strip.
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
   expect(await fits()).toBe(true);
-  for (const tab of await page.getByRole("tab").all()) {
-    const at = (await tab.boundingBox())!;
-    expect(at.x).toBeGreaterThanOrEqual(0);
-    expect(at.x + at.width).toBeLessThanOrEqual(390);
+  for (const title of ["Inputs", "Tools"]) {
+    const header = (await pane(page, title).locator("header").boundingBox())!;
+    for (const tab of await pane(page, title).getByRole("tab").all()) {
+      const at = (await tab.boundingBox())!;
+      expect(at.x).toBeGreaterThanOrEqual(header.x);
+      expect(at.x + at.width).toBeLessThanOrEqual(header.x + header.width);
+      // Wrapped onto a row inside the header, not cut off below it.
+      expect(at.y).toBeGreaterThanOrEqual(header.y);
+      expect(at.y + at.height).toBeLessThanOrEqual(header.y + header.height);
+    }
   }
+  // It is the page that scrolls, so the browser's own bars can hide.
+  await page.evaluate(() => window.scrollTo(0, 600));
+  expect(await page.evaluate(() => window.scrollY)).toBe(600);
+  await page.evaluate(() => window.scrollTo(0, 0));
   // A pane is as tall as its content: the short starter template does not get most of the screen.
   expect((await box(page, "Template")).height).toBeLessThan(400);
 
   // Header buttons that show only an icon here still have names.
+  await page.locator("header").first().getByRole("button", { name: "Import", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Import a chat template" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator("header").first().getByRole("button", { name: "Library", exact: true }).click();
+  await expect(pane(page, "Library")).toBeVisible();
+  await page.locator("header").first().getByRole("button", { name: "Library", exact: true }).click();
+
+  // A dialog fits the screen, and so does everything in it.
   await page.locator("header").first().getByRole("button", { name: "Build" }).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  for (const part of [dialog, dialog.locator("pre"), dialog.getByRole("button", { name: "Turn markers" })]) {
+    const at = (await part.boundingBox())!;
+    expect(at.x).toBeGreaterThanOrEqual(0);
+    expect(at.x + at.width).toBeLessThanOrEqual(390);
+  }
+  await page.keyboard.press("Escape");
+
+  // Still nothing off the side on the narrowest phones.
+  await page.setViewportSize({ width: 320, height: 568 });
   expect(await fits()).toBe(true);
-  const dialog = (await page.getByRole("dialog").boundingBox())!;
-  expect(dialog.x + dialog.width).toBeLessThanOrEqual(390);
+});
+
+test("on a phone stepping through a trace keeps the Step button on screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await pythonReady(page);
+  await page.getByRole("tab", { name: "Trace" }).click();
+  const step = page.getByRole("button", { name: /^Step/ });
+  await step.scrollIntoViewIfNeeded();
+  const before = await page.evaluate(() => window.scrollY);
+  for (let i = 0; i < 4; i++) await step.click();
+  await expect(step).toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
 });
 
 test("on a phone a long pane scrolls inside and keeps its footer and table header in view", async ({ page }) => {

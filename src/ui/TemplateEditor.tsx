@@ -341,7 +341,18 @@ export function TemplateEditor({ lintRange = null }: { lintRange?: [number, numb
               ? segRange(state.analysis.lexed.segments[state.pinned.seg])
               : null;
         if (target && target[0] <= view.state.doc.length) {
-          view.dispatch({ effects: EditorView.scrollIntoView(target[0], { y: "nearest", yMargin: 48 }) });
+          // Scroll the editor itself and nothing around it: on a narrow screen the
+          // page must not jump away from the Step button or the output that was pressed.
+          const line = view.lineBlockAt(target[0]);
+          const scroller = view.scrollDOM;
+          const margin = Math.min(48, scroller.clientHeight / 4);
+          // Line positions count from the first line; the scroller also holds the padding above it.
+          const top = line.top + view.documentPadding.top;
+          const bottom = line.bottom + view.documentPadding.top;
+          if (top < scroller.scrollTop + margin) scroller.scrollTop = top - margin;
+          else if (bottom > scroller.scrollTop + scroller.clientHeight - margin) {
+            scroller.scrollTop = bottom - scroller.clientHeight + margin;
+          }
         }
       }
     });

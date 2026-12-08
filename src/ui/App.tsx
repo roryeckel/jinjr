@@ -151,7 +151,7 @@ function Header() {
           {siblings.map((t) => <option key={t.name}>{t.name}</option>)}
         </select>
       )}
-      <div className="ml-auto flex items-center gap-1.5">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
         <Button aria-label="Import" title="Import a template" onClick={() => useStore.setState({ dialog: "import" })}><Upload size={13} /> <span className="max-sm:hidden">Import</span></Button>
         <Button aria-label="Build" onClick={() => useStore.setState({ dialog: "builder" })} title="Build a new template from a few choices"><Wand2 size={13} /> <span className="hidden xl:inline">Build</span></Button>
         <Button aria-label="Save" onClick={() => void save()} title="Save in this browser"><Save size={13} /> <span className="hidden xl:inline">Save</span></Button>

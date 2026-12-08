@@ -66,8 +66,8 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
   /** While a drag is on: where on the bar it was grabbed, and the size it started from. */
   const drag = useRef<{ grab: number; from: number } | null>(null);
   const [dragging, setDragging] = useState(false);
-  /** The first region's share of the space as laid out, which the minimums can make differ from `size`. */
-  const [share, setShare] = useState<number | null>(null);
+  /** As laid out, in percent: the first region's share of the space, and the least and most it can have. */
+  const [shown, setShown] = useState<{ now: number; least: number; most: number } | null>(null);
   const x = axis === "x";
   const [minFirst, minSecond] = typeof min === "number" ? [min, min] : min;
   const open = first != null;
@@ -89,10 +89,21 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
     latest.current = next;
     setSize(next);
   };
-  /** Sets the size and saves it; null goes back to the starting size and forgets the saved one. */
-  const commit = (next: number | null) => {
-    resize(next ?? initial);
-    writeLayout(id, next);
+  /**
+   * Moves the bar so that the first region is `pixels` long, as far as the minimums allow.
+   * False when that leaves it where it is drawn: then nothing changes, so a window too
+   * small for the saved size does not replace it with a smaller one.
+   */
+  const moveTo = (pixels: number) => {
+    const next = fromPixels(pixels);
+    if (Math.abs((fixed ? next : next * room()) - extent(firstRegion.current)) < 0.5) return false;
+    resize(next);
+    return true;
+  };
+  /** Goes back to the starting size and forgets the saved one. */
+  const reset = () => {
+    resize(initial);
+    writeLayout(id, null);
   };
 
   const stop = () => {
@@ -124,7 +135,9 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
     if (!open || !root.current || !firstRegion.current) return;
     const measure = () => {
       const total = room();
-      setShare(total > 0 ? Math.min(extent(firstRegion.current) / total, 1) : null);
+      const percent = (pixels: number) => Math.round(Math.min(Math.max(pixels / total, 0), 1) * 100);
+      // Nothing to report while the regions are stacked and the bar is hidden.
+      setShown(total > 0 ? { now: percent(extent(firstRegion.current)), least: percent(minFirst), most: percent(total - minSecond) } : null);
     };
     const observer = new ResizeObserver(measure);
     observer.observe(root.current);
@@ -135,6 +148,8 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
+    // A drag is not a reason to take the keyboard away from the editor, or to select text.
+    event.preventDefault();
     const bar = event.currentTarget.getBoundingClientRect();
     drag.current = { grab: x ? event.clientX - bar.left : event.clientY - bar.top, from: latest.current };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -143,7 +158,7 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!drag.current || !root.current) return;
     const box = root.current.getBoundingClientRect();
-    resize(fromPixels((x ? event.clientX - box.left : event.clientY - box.top) - drag.current.grab));
+    moveTo((x ? event.clientX - box.left : event.clientY - box.top) - drag.current.grab);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Leave browser shortcuts such as Alt+Left alone.
@@ -151,18 +166,20 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
     const step = event.shiftKey ? 64 : 16;
     // From where the bar is drawn, which the minimums can make differ from the saved size.
     const now = extent(firstRegion.current);
-    if (event.key === (x ? "ArrowLeft" : "ArrowUp")) commit(fromPixels(now - step));
-    else if (event.key === (x ? "ArrowRight" : "ArrowDown")) commit(fromPixels(now + step));
-    else if (event.key === "Home") commit(fromPixels(0));
-    else if (event.key === "End") commit(fromPixels(Infinity));
-    else if (event.key === "Enter") commit(null);
+    let moved = false;
+    if (event.key === (x ? "ArrowLeft" : "ArrowUp")) moved = moveTo(now - step);
+    else if (event.key === (x ? "ArrowRight" : "ArrowDown")) moved = moveTo(now + step);
+    else if (event.key === "Home") moved = moveTo(0);
+    else if (event.key === "End") moved = moveTo(Infinity);
+    else if (event.key === "Enter") reset();
     else return;
+    if (moved) writeLayout(id, latest.current);
     event.preventDefault();
   };
 
   const atLeast = (pixels: number) => (x ? { minWidth: pixels } : { minHeight: pixels });
   const region = "min-h-0 min-w-0 max-lg:contents lg:[&>*]:h-full";
-  const percent = Math.round((share ?? (fixed ? 0 : size)) * 100);
+  const percent = shown?.now ?? (fixed ? 0 : Math.round(size * 100));
   return (
     <div ref={root} className={cx("min-h-0 min-w-0 max-lg:contents lg:flex", !x && "lg:flex-col")}>
       {open && (
@@ -177,8 +194,8 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
           aria-orientation={x ? "vertical" : "horizontal"}
           aria-label={`Resize ${label}`}
           aria-valuenow={percent}
-          aria-valuemin={0}
-          aria-valuemax={100}
+          aria-valuemin={shown?.least ?? 0}
+          aria-valuemax={shown?.most ?? 100}
           aria-valuetext={`${percent}% for the ${x ? "left" : "top"} side`}
           title="Drag to resize. Double-click to reset."
           data-dragging={dragging || undefined}
@@ -193,7 +210,7 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
           onPointerUp={stop}
           onPointerCancel={stop}
           onLostPointerCapture={stop}
-          onDoubleClick={() => commit(null)}
+          onDoubleClick={reset}
           onKeyDown={onKeyDown}
         >
           <span
