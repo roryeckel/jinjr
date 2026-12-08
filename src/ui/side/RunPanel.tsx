@@ -18,7 +18,8 @@ export function RunPanel() {
   const [model, setModel] = useState(() => localStorage.getItem("jinjr:model") ?? "");
   const [busy, setBusy] = useState<"chat" | "raw" | "import" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [reply, setReply] = useState<ChatReply | null>(null);
+  /** The reply, with the local token count of the prompt it answers (when the Tokens tab had counted exactly that prompt). */
+  const [reply, setReply] = useState<(ChatReply & { localTokens: number | null }) | null>(null);
   const [raw, setRaw] = useState<{ text: string; provider?: string; prompt_tokens?: number } | null>(null);
   const [draftKey, setDraftKey] = useState("");
 
@@ -38,8 +39,11 @@ export function RunPanel() {
     setBusy(kind);
     setError(null);
     try {
-      if (kind === "chat") setReply(await chat(key, model, ws.messages, ws.tools));
-      else if (result?.ok) {
+      if (kind === "chat") {
+        // The count from the Tokens tab is only comparable while it belongs to the prompt being sent.
+        const localTokens = tokenCount && result?.ok && tokenCount.output === result.output ? tokenCount.count : null;
+        setReply({ ...(await chat(key, model, ws.messages, ws.tools)), localTokens });
+      } else if (result?.ok) {
         const answer = await complete(key, model, result.output);
         setRaw({ text: answer.text, provider: answer.provider, prompt_tokens: answer.usage?.prompt_tokens });
       }
@@ -140,12 +144,12 @@ export function RunPanel() {
             {reply.usage?.prompt_tokens !== undefined && (
               <span title="Tokens the provider counted for the prompt it built from your messages.">· prompt {reply.usage.prompt_tokens} tokens</span>
             )}
-            {reply.usage?.prompt_tokens !== undefined && tokenCount && sameModel && (
+            {reply.usage?.prompt_tokens !== undefined && reply.localTokens !== null && sameModel && (
               <Badge
-                tone={reply.usage.prompt_tokens === tokenCount.count ? "good" : "warn"}
+                tone={reply.usage.prompt_tokens === reply.localTokens ? "good" : "warn"}
                 title="Compared with the token count of the prompt rendered here (Tokens tab). A gap suggests the provider uses a different template or adds text of its own."
               >
-                rendered here: {tokenCount.count}
+                rendered here: {reply.localTokens}
               </Badge>
             )}
             <Button

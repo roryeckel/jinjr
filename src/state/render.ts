@@ -43,10 +43,12 @@ async function renderNow() {
   if (stale()) return;
   useStore.setState((s) => ({ results: { ...s.results, jinja2: reference }, resultTemplate: { ...s.resultTemplate, jinja2: ws.template } }));
 
+  // A template that ran out of time would only do so again with slightly different inputs.
+  const timedOut = !reference.ok && reference.timeout === true;
   const [variables, flipped, prefix] = await Promise.all([
     jinja2.variables(ws.template),
-    jinja2.render(ws.template, { ...context, add_generation_prompt: !context.add_generation_prompt }),
-    checkPrefixStability((ctx) => jinja2.render(ws.template, ctx), context),
+    timedOut ? null : jinja2.render(ws.template, { ...context, add_generation_prompt: !context.add_generation_prompt }),
+    timedOut ? null : checkPrefixStability((ctx) => jinja2.render(ws.template, ctx), context),
   ]);
   if (stale()) return;
   useStore.setState({

@@ -2,27 +2,51 @@
  * Runs each Jinja engine in its own Web Worker, so a slow or looping template
  * can be stopped: when a render takes too long the worker is terminated and a
  * fresh one is started.
+ *
+ * The render that ran out of time is remembered and not sent again, because
+ * the same template with the same inputs would only stop the new worker too.
+ * Requests that were merely waiting behind it are sent to the new worker.
  */
 import type { WorkerRequest, WorkerResponse } from "./protocol";
-import type { Engine, EngineId, RenderContext, RenderResult } from "./types";
+import type { Engine, EngineId, RenderContext, RenderFailure, RenderResult } from "./types";
 
 export type EngineStatus =
   | { state: "loading" }
   | { state: "ready"; info: string }
   | { state: "failed"; error: string };
 
-type Pending =
-  | { kind: "render"; resolve: (result: RenderResult) => void; timer: ReturnType<typeof setTimeout> }
-  | { kind: "variables"; resolve: (variables: string[] | null) => void; timer: ReturnType<typeof setTimeout> };
+type Outstanding =
+  | { kind: "render"; resolve: (result: RenderResult) => void }
+  | { kind: "variables"; resolve: (variables: string[] | null) => void };
+
+type Pending = Outstanding & {
+  request: WorkerRequest;
+  /** Identifies a render's inputs; unset for other requests. */
+  inputs?: string;
+};
 
 const RENDER_TIMEOUT_MS = 4000;
+/** A template that ran out of time with this many different inputs is not tried with others. */
+const GIVE_UP_AFTER = 3;
+const REMEMBERED_TEMPLATES = 16;
+
+const TIMED_OUT: RenderFailure = {
+  ok: false,
+  error: "Stopped after 4 seconds. The template probably loops forever. Change the template or its inputs to try again.",
+  kind: "Timeout",
+  timeout: true,
+};
 
 export class WorkerEngine implements Engine {
   status: EngineStatus = { state: "loading" };
   private worker!: Worker;
   private ready!: Promise<boolean>;
+  /** Requests the worker has not answered yet, oldest first. It answers them in that order. */
   private pending = new Map<number, Pending>();
+  private watchdog: ReturnType<typeof setTimeout> | undefined;
   private nextId = 1;
+  /** Template → the inputs it ran out of time with. */
+  private timedOut = new Map<string, Set<string>>();
   private listeners = new Set<(status: EngineStatus) => void>();
 
   constructor(
@@ -60,7 +84,7 @@ export class WorkerEngine implements Engine {
           const pending = this.pending.get(message.id);
           if (!pending) return;
           this.pending.delete(message.id);
-          clearTimeout(pending.timer);
+          this.watch();
           if (message.type === "result" && pending.kind === "render") pending.resolve(message.result);
           else if (message.type === "variables" && pending.kind === "variables") pending.resolve(message.variables);
         }
@@ -73,30 +97,76 @@ export class WorkerEngine implements Engine {
     worker.postMessage({ type: "init", base: this.base } satisfies WorkerRequest);
   }
 
-  /** Stops a stuck worker, fails everything it was doing, and starts a new one. */
-  private restart(reason: string) {
+  /** Starts the clock for the request the worker is on now: the oldest one. */
+  private watch() {
+    clearTimeout(this.watchdog);
+    const oldest = this.pending.keys().next();
+    this.watchdog = oldest.done ? undefined : setTimeout(() => this.restart(oldest.value), RENDER_TIMEOUT_MS);
+  }
+
+  private send(id: number, entry: Pending) {
+    const idle = this.pending.size === 0;
+    this.pending.set(id, entry);
+    this.worker.postMessage(entry.request);
+    // Time spent queued behind other requests does not count against this one.
+    if (idle) this.watch();
+  }
+
+  /**
+   * Stops a stuck worker and starts a new one. The request it was working on
+   * fails; the ones queued behind it are sent again once the new worker is up.
+   */
+  private restart(stuckId: number) {
     this.worker.terminate();
-    for (const pending of this.pending.values()) {
-      clearTimeout(pending.timer);
-      if (pending.kind === "render") pending.resolve({ ok: false, error: reason, kind: "Timeout", timeout: true });
-      else pending.resolve(null);
-    }
+    clearTimeout(this.watchdog);
+    const stuck = this.pending.get(stuckId);
+    const waiting = [...this.pending].filter(([id]) => id !== stuckId);
     this.pending.clear();
+
+    if (stuck?.kind === "render") {
+      if (stuck.request.type === "render" && stuck.inputs !== undefined) this.remember(stuck.request.template, stuck.inputs);
+      stuck.resolve(TIMED_OUT);
+    } else stuck?.resolve(null);
+
     this.start();
+    void this.ready.then((ok) => {
+      for (const [id, entry] of waiting) {
+        if (entry.kind === "variables") {
+          if (ok) this.send(id, entry);
+          else entry.resolve(null);
+        } else if (!ok) {
+          entry.resolve({ ok: false, error: "The engine stopped before this could render.", kind: "EngineError" });
+        } else if (entry.request.type === "render" && this.gaveUp(entry.request.template, entry.inputs ?? "")) {
+          entry.resolve(TIMED_OUT);
+        } else this.send(id, entry);
+      }
+    });
+  }
+
+  /** True when rendering this would only stop the worker again. */
+  private gaveUp(template: string, inputs: string): boolean {
+    const seen = this.timedOut.get(template);
+    return seen !== undefined && (seen.has(inputs) || seen.size >= GIVE_UP_AFTER);
+  }
+
+  private remember(template: string, inputs: string) {
+    let seen = this.timedOut.get(template);
+    if (!seen) {
+      if (this.timedOut.size >= REMEMBERED_TEMPLATES) this.timedOut.delete(this.timedOut.keys().next().value!);
+      this.timedOut.set(template, (seen = new Set()));
+    }
+    seen.add(inputs);
   }
 
   async render(template: string, context: RenderContext, continueFinal?: boolean | string): Promise<RenderResult> {
     if (!(await this.ready)) {
       return { ok: false, error: this.status.state === "failed" ? this.status.error : "Engine unavailable", kind: "EngineError" };
     }
+    const inputs = JSON.stringify([context, continueFinal ?? false]);
+    if (this.gaveUp(template, inputs)) return TIMED_OUT;
     return new Promise((resolve) => {
-      const id = this.nextId++;
-      const timer = setTimeout(
-        () => this.restart("Stopped after 4 seconds. The template probably loops forever."),
-        RENDER_TIMEOUT_MS,
-      );
-      this.pending.set(id, { kind: "render", resolve, timer });
-      this.worker.postMessage({ type: "render", id, template, context, continueFinal } satisfies WorkerRequest);
+      const request: WorkerRequest = { type: "render", id: this.nextId++, template, context, continueFinal };
+      this.send(request.id, { kind: "render", resolve, request, inputs });
     });
   }
 
@@ -104,10 +174,8 @@ export class WorkerEngine implements Engine {
   async variables(template: string): Promise<string[] | null> {
     if (!(await this.ready)) return null;
     return new Promise((resolve) => {
-      const id = this.nextId++;
-      const timer = setTimeout(() => this.restart("Stopped after 4 seconds."), RENDER_TIMEOUT_MS);
-      this.pending.set(id, { kind: "variables", resolve, timer });
-      this.worker.postMessage({ type: "variables", id, template } satisfies WorkerRequest);
+      const request: WorkerRequest = { type: "variables", id: this.nextId++, template };
+      this.send(request.id, { kind: "variables", resolve, request });
     });
   }
 }

@@ -68,6 +68,24 @@ describe.each(engines)("tracedRender (%s)", (_name, engine) => {
     expect(result.trace?.spans.map((s) => result.output.slice(s.start, s.end))).toEqual(["[", "Be brief.", "]"]);
   });
 
+  it("does not report a branch that only ran because of its own markers", async () => {
+    // With markers inside the capture, an empty `c` is no longer empty and `{% if c %}` runs.
+    const template = "{% for m in messages %}{% set c %}{{ m.content }}{% endset %}{% if c %}{{ c }}{% endif %}{% endfor %}";
+    const result = await tracedRender(engine, template, { messages: [{ role: "user", content: "" }] });
+    if (!result.ok) throw new Error(result.error);
+    expect(result.output).toBe("");
+    const ifTag = lex(template).segments.findIndex((seg) => seg.kind === "stmt" && seg.name === "if");
+    expect(result.trace!.branchHits.get(ifTag) ?? 0).toBe(0);
+    expect(result.trace!.untraced).toContain("set");
+
+    // The same template keeps its full trace when the capture is not empty.
+    const filled = await tracedRender(engine, template, { messages: [{ role: "user", content: "Hi" }] });
+    if (!filled.ok) throw new Error(filled.error);
+    expect(filled.output).toBe("Hi");
+    expect(filled.trace!.untraced).toEqual([]);
+    expect(filled.trace!.branchHits.get(ifTag)).toBe(1);
+  });
+
   it("traces through macros", async () => {
     const template =
       "{% macro turn(m) %}<{{ m.role }}>{{ m.content }}{% endmacro %}{% for m in messages %}{{ turn(m) }}\n{% endfor %}";

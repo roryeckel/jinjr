@@ -48,8 +48,10 @@ export function TokensPanel() {
   }, [loaded, output, addSpecial]);
 
   useEffect(() => {
-    useStore.setState({ tokenCount: pieces && loaded && !addSpecial ? { repo: loaded.repo, count: pieces.length } : null });
-  }, [pieces, loaded, addSpecial]);
+    useStore.setState({
+      tokenCount: pieces && loaded && !addSpecial && output !== null ? { repo: loaded.repo, count: pieces.length, output } : null,
+    });
+  }, [pieces, loaded, addSpecial, output]);
 
   const bosCount = pieces && loaded?.bosId !== undefined ? pieces.filter((p) => p.id === loaded.bosId).length : 0;
 

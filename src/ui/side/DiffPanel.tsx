@@ -124,7 +124,14 @@ export function DiffPanel() {
       <div className="min-h-0 flex-1 overflow-auto">
         {mode === "engines" &&
           (pythonReady || results.jinja2 ? (
-            <Verdict before={results.jinja2} after={results.hf} labels={["Python Jinja2 only", "@huggingface/jinja only"]} />
+            <>
+              {ws.continueFinal && (
+                <p className="border-b border-line bg-warn-soft px-3 py-1.5 text-[12px] text-warn">
+                  continue_final_message is on, and only the Python engine applies it. Differences at the end of the prompt come from that, not from the template.
+                </p>
+              )}
+              <Verdict before={results.jinja2} after={results.hf} labels={["Python Jinja2 only", "@huggingface/jinja only"]} />
+            </>
           ) : (
             <Empty>Python Jinja2 is still loading.</Empty>
           ))}

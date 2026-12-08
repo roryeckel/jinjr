@@ -4,7 +4,8 @@ import { importGgufFile, importGgufUrl } from "../../core/gguf";
 import { HubError, maybeUnescape, parseRepoId, parseTemplateFile, searchModels, type ModelHit, type TemplateBundle } from "../../core/hub";
 import { workspaceFromBundle } from "../../core/workspace";
 import { useStore } from "../../state/store";
-import { Badge, Button, cx, Dialog, inputClass, Tabs, textareaClass } from "../kit";
+import { normalizeNewlines } from "../../core/lexer";
+import { Badge, Button, cx, Dialog, inputClass, Tabs, textareaClass, Toggle } from "../kit";
 import { loadRepo } from "../left/LibraryPanel";
 
 type Source = "hub" | "file" | "paste";
@@ -144,8 +145,12 @@ function FileTab({ onDone }: { onDone(): void }) {
 function PasteTab({ onDone }: { onDone(): void }) {
   const accept = useBundle(onDone);
   const [text, setText] = useState("");
-  const cleaned = maybeUnescape(text);
-  const unescaped = text.trim() !== "" && cleaned !== text.replace(/\r\n?/g, "\n");
+  const [decode, setDecode] = useState(true);
+  const asTyped = normalizeNewlines(text);
+  const decoded = maybeUnescape(text);
+  // Whether the text is JSON-escaped is a guess, so the choice stays with the person pasting.
+  const looksEscaped = text.trim() !== "" && decoded !== asTyped;
+  const cleaned = decode ? decoded : asTyped;
   return (
     <div className="space-y-2">
       <textarea
@@ -159,7 +164,14 @@ function PasteTab({ onDone }: { onDone(): void }) {
         onChange={(event) => setText(event.target.value)}
       />
       <div className="flex items-center gap-2">
-        {unescaped && <Badge tone="info">JSON escapes (\n, \") will be decoded</Badge>}
+        {looksEscaped && (
+          <Toggle
+            checked={decode}
+            onChange={setDecode}
+            label={'Decode JSON escapes (\\n, \\")'}
+            title="This looks like a string copied out of a JSON config file. Turn this off if it is the template exactly as it should be."
+          />
+        )}
         <Button
           variant="primary"
           className="ml-auto"

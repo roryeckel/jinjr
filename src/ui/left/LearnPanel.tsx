@@ -87,11 +87,12 @@ function ActiveLesson({ lesson, done, onDone }: { lesson: Lesson; done: boolean;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lesson, template]);
 
-  const start = (target: Lesson) => useStore.getState().replaceWs(lessonWorkspace(target));
+  const start = (target: Lesson) => useStore.getState().replaceWs(lessonWorkspace(target), { lesson: true });
   const leave = () => {
     const { lessonBackup, replaceWs } = useStore.getState();
+    // Replacing the workspace with a non-lesson one also ends the lesson.
     if (lessonBackup) replaceWs(lessonBackup);
-    useStore.setState({ lessonId: null, lessonBackup: null });
+    else useStore.setState({ lessonId: null, lessonBackup: null });
   };
 
   return (
@@ -176,7 +177,7 @@ export function LearnPanel() {
   const open = (target: Lesson) => {
     const state = useStore.getState();
     useStore.setState({ lessonId: target.id, lessonBackup: state.lessonBackup ?? state.ws });
-    state.replaceWs(lessonWorkspace(target));
+    state.replaceWs(lessonWorkspace(target), { lesson: true });
   };
 
   if (lesson) {
