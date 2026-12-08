@@ -1,0 +1,230 @@
+import { afterAll, describe, expect, it } from "vitest";
+import { DOCS, DOC_SECTIONS, type DocCategory, type DocEntry } from "../src/core/explain/docs";
+import type { RenderContext, RenderResult } from "../src/engines/types";
+import { createPythonEngine, hfEngine } from "./helpers/engines";
+
+const python = createPythonEngine();
+afterAll(() => python.close());
+
+/** Names the editor and the Reference panel rely on; removing one of these entries is a regression. */
+const REQUIRED: Record<DocCategory, string> = {
+  delimiter: "{{ }} {% %} {# #} {{- -}} {%- -%} {#- -#} {%+ +%}",
+  statement:
+    "if elif else endif for endfor set endset macro endmacro call endcall filter endfilter break continue raw endraw " +
+    "generation endgeneration include import from with endwith do",
+  keyword: "in not and or is if else recursive true True false False none None",
+  operator: "~ | . [] [:] () == != < <= > >= + - * / // % **",
+  filter:
+    "trim tojson length count join list string int float default d first last upper lower title capitalize replace " +
+    "selectattr rejectattr select reject map items dictsort unique sort reverse indent safe e escape abs round sum " +
+    "min max batch slice groupby attr wordcount striptags truncate center format pprint",
+  test:
+    "defined undefined none string mapping iterable sequence number integer float boolean true false callable sameas " +
+    "in eq equalto ne lt gt le ge odd even divisibleby lower upper",
+  global: "range namespace dict raise_exception strftime_now lipsum cycler joiner caller",
+  variable:
+    "messages tools documents add_generation_prompt bos_token eos_token pad_token unk_token enable_thinking " +
+    "reasoning_effort date_string tools_in_user_message builtin_tools custom_tools xml_tools python_tools",
+  loop: "index index0 first last length revindex revindex0 previtem nextitem cycle depth depth0 changed",
+  method:
+    "strip lstrip rstrip split rsplit startswith endswith replace upper lower title capitalize join format " +
+    "items keys values get append pop",
+  message: "role content tool_calls tool_call_id name reasoning_content type text function arguments id",
+};
+
+/** What every example is rendered with. Examples may rely on the shape of this conversation. */
+const CONTEXT: RenderContext = {
+  messages: [
+    { role: "system", content: "Be brief." },
+    { role: "user", content: "What is the weather in Paris?" },
+    {
+      role: "assistant",
+      content: "",
+      reasoning_content: "I should call the tool.",
+      tool_calls: [
+        { id: "call_1", type: "function", function: { name: "get_weather", arguments: { city: "Paris" } } },
+      ],
+    },
+    { role: "tool", tool_call_id: "call_1", name: "get_weather", content: '{"temp_c": 18}' },
+    { role: "assistant", content: "It is 18 °C in Paris." },
+    { role: "user", content: [{ type: "text", text: "Thanks!" }] },
+  ],
+  tools: [
+    {
+      type: "function",
+      function: {
+        name: "get_weather",
+        description: "Get the weather for a city.",
+        parameters: {
+          type: "object",
+          properties: { city: { type: "string", description: "City name" } },
+          required: ["city"],
+        },
+      },
+    },
+  ],
+  documents: [{ title: "Paris", text: "Paris is the capital of France." }],
+  bos_token: "<s>",
+  eos_token: "</s>",
+  pad_token: "<pad>",
+  unk_token: "<unk>",
+  add_generation_prompt: true,
+  enable_thinking: true,
+  date_string: "08 Dec 2026",
+};
+
+/** Examples that exist to show a sandbox restriction: on Jinja2 they must fail with exactly this error. */
+const SANDBOX_DEMOS: Record<string, string> = {
+  "method:append": "SecurityError",
+  "method:pop": "SecurityError",
+  "method:update": "SecurityError",
+};
+
+/** `hf: false` entries that have no example, with a template that proves @huggingface/jinja rejects them. */
+const HF_PROBES: Record<string, string> = {
+  "statement:include": '{% include "header.jinja" %}',
+  "statement:import": '{% import "macros.jinja" as macros %}',
+  "statement:from": '{% from "macros.jinja" import turn %}',
+  "statement:do": "{% do [] %}",
+};
+
+/** The `{# → text #}` comment that may end an example and states what it renders to. */
+const EXPECTED_OUTPUT = /\{# → ([\s\S]*?) #\}\s*$/;
+
+const withExample = DOCS.filter((entry): entry is DocEntry & { example: string } => entry.example !== undefined);
+
+const describeFailure = (result: RenderResult) => (result.ok ? "ok" : `${result.kind}: ${result.error}`);
+
+/** Whether an example failed the way its entry says it should. */
+function failsOnPurpose(entry: DocEntry & { example: string }, result: RenderResult): boolean {
+  if (result.ok) return false;
+  if (entry.id in SANDBOX_DEMOS) return result.kind === SANDBOX_DEMOS[entry.id];
+  return result.kind === "TemplateError" && entry.example.includes("raise_exception(");
+}
+
+describe("reference docs", () => {
+  it("has unique ids of the form category:name", () => {
+    for (const entry of DOCS) expect(entry.id).toBe(`${entry.category}:${entry.name}`);
+    const ids = DOCS.map((entry) => entry.id);
+    expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
+  });
+
+  it("has exactly one section for every category in use", () => {
+    const sections = DOC_SECTIONS.map((section) => section.category);
+    expect(new Set(sections).size).toBe(sections.length);
+    expect([...sections].sort()).toEqual([...new Set(DOCS.map((entry) => entry.category))].sort());
+    for (const section of DOC_SECTIONS) {
+      expect(section.title.trim()).not.toBe("");
+      expect(section.intro.trim()).not.toBe("");
+      expect(section.intro).not.toContain("\n");
+    }
+  });
+
+  it("covers every name the editor looks up", () => {
+    const ids = new Set(DOCS.map((entry) => entry.id));
+    const missing = Object.entries(REQUIRED).flatMap(([category, names]) =>
+      names.split(" ").filter((name) => !ids.has(`${category}:${name}`)).map((name) => `${category}:${name}`),
+    );
+    expect(missing).toEqual([]);
+  });
+
+  it("keeps every summary to one short sentence", () => {
+    const problems = DOCS.filter(
+      ({ summary }) =>
+        summary.trim() !== summary ||
+        summary.length === 0 ||
+        summary.length > 140 ||
+        summary.includes("\n") ||
+        !summary.endsWith(".") ||
+        // A full stop, question mark or exclamation mark followed by a space starts a second sentence.
+        /[.!?]\s/.test(summary),
+    ).map((entry) => `${entry.id} (${entry.summary.length} chars)`);
+    expect(problems).toEqual([]);
+  });
+
+  it("keeps details, signatures and examples short", () => {
+    const problems = DOCS.flatMap((entry) => {
+      const found: string[] = [];
+      if (entry.detail !== undefined && (entry.detail.trim() === "" || entry.detail.includes("\n"))) found.push("detail");
+      if ((entry.detail?.length ?? 0) > 480) found.push(`detail has ${entry.detail?.length} chars`);
+      if (entry.signature !== undefined && (entry.signature.trim() === "" || entry.signature.includes("\n")))
+        found.push("signature");
+      if (entry.example !== undefined && entry.example.trim() === "") found.push("example");
+      if ((entry.example?.split("\n").length ?? 0) > 3) found.push("example has more than three lines");
+      return found.map((problem) => `${entry.id}: ${problem}`);
+    });
+    expect(problems).toEqual([]);
+  });
+});
+
+describe("examples on Jinja2, configured like transformers", () => {
+  it("render without error, apart from the deliberate sandbox and raise_exception demos", async () => {
+    const problems: string[] = [];
+    for (const entry of withExample) {
+      const result = await python.render(entry.example, CONTEXT);
+      const deliberate = failsOnPurpose(entry, result);
+      if (entry.id in SANDBOX_DEMOS ? !deliberate : !result.ok && !deliberate) {
+        problems.push(`${entry.id}: ${describeFailure(result)}`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it("render to the text their `{# → ... #}` comment promises", async () => {
+    const problems: string[] = [];
+    let checked = 0;
+    for (const entry of withExample) {
+      const expected = EXPECTED_OUTPUT.exec(entry.example)?.[1];
+      if (expected === undefined) continue;
+      checked += 1;
+      const result = await python.render(entry.example, CONTEXT);
+      const actual = result.ok ? result.output.trim() : describeFailure(result);
+      if (actual !== expected) problems.push(`${entry.id}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+    }
+    expect(problems).toEqual([]);
+    expect(checked).toBeGreaterThan(100);
+  });
+
+  it("rejects what the docs say transformers rejects", async () => {
+    expect(await python.render("{% do [] %}", {})).toMatchObject({ ok: false, kind: "TemplateSyntaxError" });
+    expect(await python.render('{% include "header.jinja" %}', {})).toMatchObject({ ok: false, kind: "TypeError" });
+    expect(await python.render("{% set ns = namespace() %}{% set ns._hidden = 1 %}", {})).toMatchObject({
+      ok: false,
+      kind: "SecurityError",
+    });
+    expect(await python.render("{{ unknown_value | nosuchfilter }}", {})).toMatchObject({
+      ok: false,
+      kind: "TemplateAssertionError",
+    });
+  });
+});
+
+describe("the hf flag against @huggingface/jinja", () => {
+  it("is off only for entries whose example renders there too", async () => {
+    const problems: string[] = [];
+    for (const entry of withExample.filter((entry) => entry.hf !== false)) {
+      const reference = await python.render(entry.example, CONTEXT);
+      const result = await hfEngine.render(entry.example, CONTEXT);
+      // An example that raises on purpose has to fail in both engines.
+      if (result.ok !== reference.ok) problems.push(`${entry.id}: ${describeFailure(result)}`);
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it("is false only for entries that fail or render differently there", async () => {
+    const problems: string[] = [];
+    for (const entry of DOCS.filter((entry) => entry.hf === false)) {
+      const template = entry.example ?? HF_PROBES[entry.id];
+      if (template === undefined) {
+        problems.push(`${entry.id}: needs an example or an entry in HF_PROBES`);
+        continue;
+      }
+      const reference = await python.render(template, CONTEXT);
+      const result = await hfEngine.render(template, CONTEXT);
+      if (result.ok && !(reference.ok && reference.output !== result.output)) {
+        problems.push(`${entry.id}: @huggingface/jinja renders it like Jinja2`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+});
