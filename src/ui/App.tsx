@@ -7,7 +7,7 @@ import { BuilderDialog } from "./dialogs/BuilderDialog";
 import { ImportDialog } from "./dialogs/ImportDialog";
 import { applyTheme, SettingsDialog } from "./dialogs/SettingsDialog";
 import { InputsPanel } from "./InputsPanel";
-import { Badge, Button, copyText, cx, download, IconButton, Menu, MenuItem, Pane, Tabs } from "./kit";
+import { Badge, Button, copyText, download, IconButton, Menu, MenuItem, Pane, Tabs } from "./kit";
 import { LearnPanel } from "./left/LearnPanel";
 import { LibraryPanel, useSaveCurrent } from "./left/LibraryPanel";
 import { ReferencePanel } from "./left/ReferencePanel";
@@ -189,7 +189,7 @@ function SideTools() {
   );
 }
 
-/** Holds a pane that a component renders itself, and places it in the stacked order of narrow screens. */
+/** Holds a pane that a component renders itself. */
 const SLOT = "min-h-0 min-w-0 lg:[&>section]:h-full";
 
 const LEFT_TITLES: Record<LeftTab, string> = { library: "Library", learn: "Learn", reference: "Reference" };
@@ -234,37 +234,38 @@ export function App() {
               </Pane>
             )
           }
+          // Template beside output, inputs beside tools: also the order they stack in on a narrow screen.
           second={
             <Split
-              id="columns"
-              axis="x"
-              label="the left and right columns"
-              initial={0.5}
-              min={280}
+              id="rows"
+              axis="y"
+              label="the top and bottom rows"
+              initial={0.55}
+              min={110}
               first={
                 <Split
-                  id="rows-left"
-                  axis="y"
-                  label="the template and the inputs"
-                  initial={0.55}
-                  min={110}
+                  id="columns-top"
+                  axis="x"
+                  label="the template and the output"
+                  initial={0.5}
+                  min={280}
                   first={
-                    <Pane title="Template" className="max-lg:order-1" actions={<span className="text-[11.5px] text-faint">Jinja2 · hover for docs</span>}>
+                    <Pane title="Template" actions={<span className="text-[11.5px] text-faint">Jinja2 · hover for docs</span>}>
                       <TemplateEditor lintRange={lintRange} />
                     </Pane>
                   }
-                  second={<div className={cx(SLOT, "max-lg:order-3")}><InputsPanel /></div>}
+                  second={<div className={SLOT}><OutputView /></div>}
                 />
               }
               second={
                 <Split
-                  id="rows-right"
-                  axis="y"
-                  label="the output and the tools"
-                  initial={0.55}
-                  min={110}
-                  first={<div className={cx(SLOT, "max-lg:order-2")}><OutputView /></div>}
-                  second={<div className={cx(SLOT, "max-lg:order-4")}><SideTools /></div>}
+                  id="columns-bottom"
+                  axis="x"
+                  label="the inputs and the tools"
+                  initial={0.5}
+                  min={280}
+                  first={<div className={SLOT}><InputsPanel /></div>}
+                  second={<div className={SLOT}><SideTools /></div>}
                 />
               }
             />

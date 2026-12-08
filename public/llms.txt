@@ -2,7 +2,7 @@
 
 > jinjr is a browser playground for the Jinja2 chat templates of language models: the small programs, stored in a model's tokenizer_config.json or chat_template.jinja, that turn messages, tools and options into the exact prompt string the model reads. It renders a template the way Hugging Face transformers does, shows which piece of template code wrote each character of the prompt, and checks the template for common mistakes.
 
-jinjr is a static site with no server. Templates, conversations and API keys stay in the visitor's browser; nothing is uploaded.
+jinjr is a static site with no server of its own. Templates and conversations stay in the visitor's browser, with two exceptions the visitor starts: importing a model or loading a tokenizer contacts huggingface.co (an optional Hugging Face token is sent only there), and pressing Send in the Run tab sends the conversation and the visitor's own key to openrouter.ai.
 
 Facts that help when assisting someone who uses it:
 

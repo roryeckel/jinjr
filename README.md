@@ -41,7 +41,7 @@ It is a static site. There is no server: templates render in your browser.
 
 **Layout**
 
-- Drag the dividers between panes to resize them; a double click puts a divider back, and the arrow keys move a focused one. The layout is kept in the browser.
+- Drag the dividers between panes to resize them: one between the top and bottom rows, and one in each row; a double click puts a divider back, and the arrow keys move a focused one. The layout is kept in the browser.
 - On a phone or a narrow window the panes stack, each as tall as its content.
 
 ## How the trace works

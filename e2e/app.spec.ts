@@ -203,69 +203,114 @@ test("a share link with the wrong shape opens with defaults instead of a blank p
 const pane = (page: Page, title: string) => page.locator("main section", { has: page.getByRole("heading", { name: title }) });
 const box = async (page: Page, title: string) => (await pane(page, title).boundingBox())!;
 
+/** Presses the mouse on the middle of a divider, moves it by (dx, dy), and lets go. */
+async function dragBar(page: Page, name: string, dx: number, dy: number) {
+  const at = (await page.getByRole("separator", { name }).boundingBox())!;
+  const x = at.x + at.width / 2;
+  const y = at.y + at.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 });
+  // Let go without waiting for the page to draw the last move, as a quick hand does:
+  // the move and the release are sent to the browser back to back.
+  const browser = await page.context().newCDPSession(page);
+  const event = { x: x + dx, y: y + dy, button: "left" as const };
+  const moved = browser.send("Input.dispatchMouseEvent", { ...event, type: "mouseMoved", buttons: 1 });
+  await browser.send("Input.dispatchMouseEvent", { ...event, type: "mouseReleased", clickCount: 1 });
+  await moved;
+  await browser.detach();
+  // Playwright did not see that release; tell it the button is up.
+  await page.mouse.up();
+}
+const savedLayout = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("jinjr:layout") ?? "{}") as Record<string, number>);
+
 test("dragging a divider resizes the panes, and the layout is kept", async ({ page }) => {
   const start = await box(page, "Template");
-  const bar = page.getByRole("separator", { name: "Resize the left and right columns" });
-  const at = (await bar.boundingBox())!;
-  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(at.x + at.width / 2 + 200, at.y + 40, { steps: 5 });
-  await page.mouse.up();
-  expect((await box(page, "Template")).width).toBeCloseTo(start.width + 200, 0);
-  expect((await box(page, "Inputs")).width).toBeCloseTo(start.width + 200, 0);
-  expect((await box(page, "Output")).width).toBeCloseTo(start.width - 200, 0);
+  const columns = page.getByRole("separator", { name: "Resize the template and the output" });
+  await expect(columns).toHaveAttribute("aria-valuenow", "50");
 
-  // Each column has its own divider between its two panes.
-  const rows = page.getByRole("separator", { name: "Resize the template and the inputs" });
-  const row = (await rows.boundingBox())!;
-  const output = await box(page, "Output");
-  await page.mouse.move(row.x + 50, row.y + row.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(row.x + 50, row.y + row.height / 2 - 100, { steps: 5 });
-  await page.mouse.up();
+  await dragBar(page, "Resize the template and the output", 200, 40);
+  expect((await box(page, "Template")).width).toBeCloseTo(start.width + 200, 0);
+  expect((await box(page, "Output")).width).toBeCloseTo(start.width - 200, 0);
+  // Each row has its own divider: the row below is not touched.
+  expect((await box(page, "Inputs")).width).toBeCloseTo(start.width, 0);
+  expect(Number(await columns.getAttribute("aria-valuenow"))).toBeGreaterThan(55);
+  // No text was selected on the way.
+  expect(await page.evaluate(() => String(getSelection()))).toBe("");
+  // What is saved is where the divider ended up, not where it was a moment before.
+  const room = start.width * 2;
+  expect((await savedLayout(page))["columns-top"] * room).toBeCloseTo(start.width + 200, 0);
+
+  await dragBar(page, "Resize the top and bottom rows", 30, -100);
   expect((await box(page, "Template")).height).toBeCloseTo(start.height - 100, 0);
-  expect((await box(page, "Output")).height).toBeCloseTo(output.height, 0);
+  expect((await box(page, "Output")).height).toBeCloseTo(start.height - 100, 0);
 
   await page.reload();
   expect((await box(page, "Template")).width).toBeCloseTo(start.width + 200, 0);
   expect((await box(page, "Template")).height).toBeCloseTo(start.height - 100, 0);
 
-  // The dividers also answer to the keyboard, and a double click puts one back.
-  await bar.focus();
+  // The dividers also answer to the keyboard, and a double click puts one back for good.
+  await columns.focus();
   await page.keyboard.press("ArrowLeft");
   expect((await box(page, "Template")).width).toBeCloseTo(start.width + 184, 0);
-  await bar.dblclick();
+  await columns.dblclick();
   expect((await box(page, "Template")).width).toBeCloseTo(start.width, 0);
+  expect(await savedLayout(page)).not.toHaveProperty("columns-top");
 
-  // A pane cannot be dragged out of existence.
-  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(0, at.y, { steps: 5 });
-  await page.mouse.up();
+  // A pane cannot be dragged out of existence, and a click that moves nothing saves nothing.
+  await dragBar(page, "Resize the template and the output", -5000, 0);
   expect((await box(page, "Template")).width).toBe(280);
+  await dragBar(page, "Resize the inputs and the tools", 0, 0);
+  expect(await savedLayout(page)).not.toHaveProperty("columns-bottom");
 });
 
-test("opening the side panel keeps the editor, and its width can be dragged", async ({ page }) => {
+test("the side panel opens beside the editor without rebuilding it, and its width can be dragged", async ({ page }) => {
   // Mark the editor's element: if the layout rebuilt the editor, the mark (and the undo history) would be gone.
   await page.locator(".cm-editor").first().evaluate((editor) => editor.setAttribute("data-same", "yes"));
-  await page.locator("header").getByRole("button", { name: "Library" }).click();
+  const library = page.locator("header").getByRole("button", { name: "Library" });
+  await library.click();
   await expect(pane(page, "Library")).toBeVisible();
-  await expect(page.locator(".cm-editor[data-same]")).toHaveCount(1);
   const start = await box(page, "Library");
-  const bar = page.getByRole("separator", { name: "Resize the side panel" });
-  const at = (await bar.boundingBox())!;
-  await page.mouse.move(at.x + at.width / 2, at.y + 200);
-  await page.mouse.down();
-  await page.mouse.move(at.x + at.width / 2 + 120, at.y + 200, { steps: 5 });
-  await page.mouse.up();
+  await dragBar(page, "Resize the side panel", 120, 0);
   expect((await box(page, "Library")).width).toBeCloseTo(start.width + 120, 0);
+
+  // Closing the panel while its divider is held must not leave the page in resize mode.
+  const at = (await page.getByRole("separator", { name: "Resize the side panel" }).boundingBox())!;
+  await page.mouse.move(at.x + 4, at.y + 100);
+  await page.mouse.down();
+  await library.focus();
+  await page.keyboard.press("Enter");
+  await expect(pane(page, "Library")).toHaveCount(0);
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => document.body.style.cursor)).toBe("");
+  await expect(page.locator(".cm-editor[data-same]")).toHaveCount(1);
+
+  await library.click();
+  expect((await box(page, "Library")).width).toBeCloseTo(start.width + 120, 0);
+});
+
+test("a menu opened in a small pane is shown whole", async ({ page }) => {
+  // Make the inputs pane as short as it goes; the menu has ten entries.
+  await dragBar(page, "Resize the top and bottom rows", 0, 2000);
+  expect((await box(page, "Inputs")).height).toBeLessThan(120);
+  await page.getByRole("button", { name: "Examples" }).click();
+  const items = page.getByRole("menuitem");
+  await expect(items).toHaveCount(10);
+  for (const item of await items.all()) await expect(item).toBeInViewport({ ratio: 1 });
+  await items.last().click({ trial: true });
+  await page.keyboard.press("Escape");
+  await expect(items).toHaveCount(0);
 });
 
 test("on a phone the panes stack in reading order and nothing runs off the side", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("separator")).toHaveCount(0);
-  const tops = await Promise.all(["Template", "Output", "Inputs", "Tools"].map(async (title) => (await box(page, title)).y));
-  expect([...tops].sort((a, b) => a - b)).toEqual(tops);
+  const titles = ["Template", "Output", "Inputs", "Tools"];
+  const tops = await Promise.all(titles.map(async (title) => (await box(page, title)).y));
+  for (let i = 1; i < tops.length; i++) expect(tops[i]).toBeGreaterThan(tops[i - 1]);
+  // The order on screen is also the order a keyboard or a screen reader goes through.
+  const headings = await page.locator("main section h2").allInnerTexts();
+  expect(headings.map((text) => titles.find((title) => text.toLowerCase().startsWith(title.toLowerCase())))).toEqual(titles);
 
   // The page scrolls down, never sideways, and every tab is on screen without scrolling a tab strip.
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
@@ -284,6 +329,32 @@ test("on a phone the panes stack in reading order and nothing runs off the side"
   expect(await fits()).toBe(true);
   const dialog = (await page.getByRole("dialog").boundingBox())!;
   expect(dialog.x + dialog.width).toBeLessThanOrEqual(390);
+});
+
+test("on a phone a long pane scrolls inside and keeps its footer and table header in view", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setTemplate(page, "{% for i in range(300) %}line {{ i }}\n{% endfor %}");
+  await expect(output(page)).toContainText("line 299");
+  const out = pane(page, "Output");
+  await out.scrollIntoViewIfNeeded();
+  const outer = (await out.boundingBox())!;
+  expect(outer.height).toBeLessThanOrEqual(844 * 0.8 + 1);
+  const footer = (await out.locator("footer").boundingBox())!;
+  expect(footer.y + footer.height).toBeLessThanOrEqual(outer.y + outer.height + 1);
+  // The long template scrolls inside its pane too, with the caret reachable.
+  await setTemplate(page, Array.from({ length: 200 }, (_, i) => `{# line ${i} #}`).join("\n"));
+  expect((await box(page, "Template")).height).toBeLessThanOrEqual(844 * 0.8 + 1);
+  await expect(page.locator(".cm-content").getByText("line 199")).toBeInViewport();
+
+  await page.getByRole("tab", { name: "Matrix" }).click();
+  const tools = pane(page, "Tools");
+  const head = tools.locator("thead");
+  await expect(head).toBeVisible();
+  await tools.locator("tbody tr").last().scrollIntoViewIfNeeded();
+  const toolsBox = (await tools.boundingBox())!;
+  const headBox = (await head.boundingBox())!;
+  expect(headBox.y).toBeGreaterThanOrEqual(toolsBox.y);
+  expect(headBox.y + headBox.height).toBeLessThanOrEqual(toolsBox.y + toolsBox.height);
 });
 
 test("the builder writes a template that renders", async ({ page }) => {

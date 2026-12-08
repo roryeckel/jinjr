@@ -1,6 +1,7 @@
 /** Small shared interface pieces. */
 import { X } from "lucide-react";
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
@@ -159,25 +160,29 @@ export function Pane({
   className?: string;
 }) {
   return (
-    // On narrow screens a pane is as tall as its content, up to most of the screen, and scrolls beyond that.
+    // On narrow screens a pane is as tall as its content, up to most of the screen (measured with the
+    // browser's bars showing, so it does not change size as they hide), and its content scrolls beyond that.
     <section
       className={cx(
-        "@container flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-panel max-lg:max-h-[80dvh]",
+        "flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-panel max-lg:max-h-[80svh]",
         className,
       )}
     >
       {/*
         The controls wrap onto more rows when the pane is too narrow for one. In a
         narrow pane each control is placed on its own (`contents`), so the title
-        shares its row with whatever fits and tabs go below.
+        shares its row with whatever fits and tabs go below. The header measures
+        itself for this (`@container`); the whole pane does not, because that would
+        confine the editor's tooltips to the pane in some browsers.
       */}
-      <header className="flex min-h-9 shrink-0 flex-wrap items-center justify-end gap-x-2 border-b border-line px-2.5 py-[3px]">
+      <header className="@container flex min-h-9 shrink-0 flex-wrap items-center justify-end gap-x-2 border-b border-line px-2.5 py-[3px]">
         <h2 className="mr-auto flex h-7 min-w-0 items-center gap-2 text-[11px] font-semibold tracking-wider whitespace-nowrap text-muted uppercase">
           {title}
         </h2>
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-1.5 @max-md:contents">{actions}</div>
       </header>
-      <div className="min-h-0 flex-1 max-lg:overflow-auto">{children}</div>
+      {/* A column on narrow screens, so content shrinks to the height limit and scrolls inside, keeping toolbars and footers in view. */}
+      <div className="min-h-0 flex-1 max-lg:flex max-lg:flex-col max-lg:[&>*]:min-h-0">{children}</div>
     </section>
   );
 }
@@ -221,7 +226,10 @@ export function Dialog({
   );
 }
 
-/** A button that opens a small menu below it. */
+/**
+ * A button that opens a small menu next to it. The menu is drawn over the page,
+ * not inside the button's pane, so a small or scrolling pane cannot cut it off.
+ */
 export function Menu({
   label,
   children,
@@ -232,36 +240,63 @@ export function Menu({
   align?: "left" | "right";
 }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const anchor = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
+    const inMenu = (target: EventTarget | null) => target instanceof Node && Boolean(menu.current?.contains(target));
+    const close = () => setOpen(false);
     const onDown = (event: MouseEvent) => {
-      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+      if (!inMenu(event.target) && !anchor.current?.contains(event.target as Node)) close();
     };
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && close();
+    // The menu does not follow its button, so it closes when the page moves under it.
+    const onScroll = (event: Event) => !inMenu(event.target) && close();
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", close);
     return () => {
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", close);
     };
   }, [open]);
+  // Place the menu under the button, or above it when there is more room there, and keep it on screen.
+  useLayoutEffect(() => {
+    const list = menu.current;
+    if (!open || !list || !anchor.current) return;
+    const button = anchor.current.getBoundingClientRect();
+    const margin = 8;
+    const gap = 4;
+    const below = innerHeight - button.bottom - gap - margin;
+    const above = button.top - gap - margin;
+    const up = below < Math.min(list.scrollHeight, 220) && above > below;
+    const left = align === "right" ? button.right - list.offsetWidth : button.left;
+    list.style.left = `${Math.max(margin, Math.min(left, innerWidth - list.offsetWidth - margin))}px`;
+    list.style.top = up ? "" : `${button.bottom + gap}px`;
+    list.style.bottom = up ? `${innerHeight - button.top + gap}px` : "";
+    list.style.maxHeight = `${Math.max(up ? above : below, 96)}px`;
+    list.style.visibility = "visible";
+  }, [open, align]);
   return (
-    <div ref={ref} className="relative">
+    <div ref={anchor} className="relative">
       <Button aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         {label}
       </Button>
-      {open && (
-        <div
-          role="menu"
-          className={cx(
-            "absolute z-40 mt-1 max-w-[calc(100vw-1rem)] min-w-56 rounded-lg border border-line bg-panel p-1 shadow-xl",
-            align === "right" ? "right-0" : "left-0",
-          )}
-        >
-          {children(() => setOpen(false))}
-        </div>
-      )}
+      {open &&
+        createPortal(
+          <div
+            ref={menu}
+            role="menu"
+            style={{ visibility: "hidden" }}
+            className="fixed z-40 max-w-[calc(100vw-1rem)] min-w-56 overflow-y-auto rounded-lg border border-line bg-panel p-1 shadow-xl"
+          >
+            {children(() => setOpen(false))}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

@@ -15,7 +15,7 @@ const LAYOUT_KEY = "jinjr:layout";
 function readLayout(): Record<string, unknown> {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "{}");
-    return typeof stored === "object" && stored !== null ? (stored as Record<string, unknown>) : {};
+    return typeof stored === "object" && stored !== null && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {};
   } catch {
     return {};
   }
@@ -54,36 +54,60 @@ export interface SplitProps {
 
 export function Split({ id, axis, label, initial, fixed = false, min, first, second }: SplitProps) {
   const root = useRef<HTMLDivElement>(null);
+  const firstRegion = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState(() => {
     const stored = readLayout()[id];
     const valid = typeof stored === "number" && Number.isFinite(stored) && stored > 0 && (fixed || stored < 1);
     return valid ? stored : initial;
   });
+  // The size as of the last pointer or key event. A release can arrive before
+  // the render of the move just before it, so this, not `size`, is what is saved.
+  const latest = useRef(size);
+  /** While a drag is on: where on the bar it was grabbed, and the size it started from. */
+  const drag = useRef<{ grab: number; from: number } | null>(null);
   const [dragging, setDragging] = useState(false);
-  /** Distance from the pointer to the start of the bar when the drag began. */
-  const grab = useRef(0);
+  /** The first region's share of the space as laid out, which the minimums can make differ from `size`. */
+  const [share, setShare] = useState<number | null>(null);
   const x = axis === "x";
   const [minFirst, minSecond] = typeof min === "number" ? [min, min] : min;
+  const open = first != null;
 
-  /** Space the two regions share, in pixels. */
-  const room = () => {
-    const box = root.current?.getBoundingClientRect();
-    return Math.max(0, (box ? (x ? box.width : box.height) : 0) - BAR);
+  const extent = (element: HTMLElement | null) => {
+    const box = element?.getBoundingClientRect();
+    return box ? (x ? box.width : box.height) : 0;
   };
+  /** Space the two regions share, in pixels. */
+  const room = () => Math.max(0, extent(root.current) - BAR);
   /** The size that puts the first region at `pixels`, kept within what both regions need. */
   const fromPixels = (pixels: number) => {
     const total = room();
+    if (total <= 0) return latest.current;
     const clamped = Math.min(Math.max(pixels, minFirst), Math.max(minFirst, total - minSecond));
-    return fixed ? clamped : total > 0 ? clamped / total : initial;
+    return fixed ? clamped : Math.min(clamped / total, 1);
   };
-  const pixels = () => (fixed ? size : size * room());
+  const resize = (next: number) => {
+    latest.current = next;
+    setSize(next);
+  };
+  /** Sets the size and saves it; null goes back to the starting size and forgets the saved one. */
+  const commit = (next: number | null) => {
+    resize(next ?? initial);
+    writeLayout(id, next);
+  };
 
-  const stop = (event: PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return;
+  const stop = () => {
+    const ended = drag.current;
+    if (!ended) return;
+    drag.current = null;
     setDragging(false);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-    writeLayout(id, size);
+    // A click on the bar without a move is not a choice of size.
+    if (latest.current !== ended.from) writeLayout(id, latest.current);
   };
+  // The bar can go away under the pointer (the side panel closed from the keyboard): no release will reach it.
+  useEffect(() => {
+    if (!open) stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
   // While dragging, the pointer keeps its resize shape and selects no text wherever it goes.
   useEffect(() => {
     if (!dragging) return;
@@ -95,55 +119,67 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
       document.body.style.userSelect = userSelect;
     };
   }, [dragging, x]);
+  // Screen readers are told where the bar is, not where it was asked to be.
+  useEffect(() => {
+    if (!open || !root.current || !firstRegion.current) return;
+    const measure = () => {
+      const total = room();
+      setShare(total > 0 ? Math.min(extent(firstRegion.current) / total, 1) : null);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(root.current);
+    observer.observe(firstRegion.current);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, x]);
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
-    event.preventDefault();
     const bar = event.currentTarget.getBoundingClientRect();
-    grab.current = x ? event.clientX - bar.left : event.clientY - bar.top;
+    drag.current = { grab: x ? event.clientX - bar.left : event.clientY - bar.top, from: latest.current };
     event.currentTarget.setPointerCapture(event.pointerId);
     setDragging(true);
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (!dragging || !root.current) return;
+    if (!drag.current || !root.current) return;
     const box = root.current.getBoundingClientRect();
-    setSize(fromPixels((x ? event.clientX - box.left : event.clientY - box.top) - grab.current));
-  };
-  const commit = (next: number, save = true) => {
-    setSize(next);
-    writeLayout(id, save ? next : null);
+    resize(fromPixels((x ? event.clientX - box.left : event.clientY - box.top) - drag.current.grab));
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Leave browser shortcuts such as Alt+Left alone.
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     const step = event.shiftKey ? 64 : 16;
-    const back = x ? "ArrowLeft" : "ArrowUp";
-    const forward = x ? "ArrowRight" : "ArrowDown";
-    if (event.key === back) commit(fromPixels(pixels() - step));
-    else if (event.key === forward) commit(fromPixels(pixels() + step));
+    // From where the bar is drawn, which the minimums can make differ from the saved size.
+    const now = extent(firstRegion.current);
+    if (event.key === (x ? "ArrowLeft" : "ArrowUp")) commit(fromPixels(now - step));
+    else if (event.key === (x ? "ArrowRight" : "ArrowDown")) commit(fromPixels(now + step));
     else if (event.key === "Home") commit(fromPixels(0));
     else if (event.key === "End") commit(fromPixels(Infinity));
-    else if (event.key === "Enter") commit(initial, false);
+    else if (event.key === "Enter") commit(null);
     else return;
     event.preventDefault();
   };
 
   const atLeast = (pixels: number) => (x ? { minWidth: pixels } : { minHeight: pixels });
   const region = "min-h-0 min-w-0 max-lg:contents lg:[&>*]:h-full";
+  const percent = Math.round((share ?? (fixed ? 0 : size)) * 100);
   return (
     <div ref={root} className={cx("min-h-0 min-w-0 max-lg:contents lg:flex", !x && "lg:flex-col")}>
-      {first != null && (
-        <div className={region} style={{ flex: fixed ? `0 1 ${size}px` : `${size} 1 0px`, ...atLeast(minFirst) }}>
+      {open && (
+        <div ref={firstRegion} className={region} style={{ flex: fixed ? `0 1 ${size}px` : `${size} 1 0px`, ...atLeast(minFirst) }}>
           {first}
         </div>
       )}
-      {first != null && (
+      {open && (
         <div
           role="separator"
           tabIndex={0}
           aria-orientation={x ? "vertical" : "horizontal"}
           aria-label={`Resize ${label}`}
-          aria-valuenow={Math.round(fixed ? size : size * 100)}
-          aria-valuemin={fixed ? minFirst : 0}
-          aria-valuemax={fixed ? undefined : 100}
+          aria-valuenow={percent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuetext={`${percent}% for the ${x ? "left" : "top"} side`}
           title="Drag to resize. Double-click to reset."
           data-dragging={dragging || undefined}
           className={cx(
@@ -157,7 +193,7 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
           onPointerUp={stop}
           onPointerCancel={stop}
           onLostPointerCapture={stop}
-          onDoubleClick={() => commit(initial, false)}
+          onDoubleClick={() => commit(null)}
           onKeyDown={onKeyDown}
         >
           <span
@@ -168,7 +204,7 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
           />
         </div>
       )}
-      <div className={region} style={{ flex: fixed || first == null ? "1 1 0px" : `${1 - size} 1 0px`, ...atLeast(minSecond) }}>
+      <div className={region} style={{ flex: fixed || !open ? "1 1 0px" : `${Math.max(0, 1 - size)} 1 0px`, ...atLeast(minSecond) }}>
         {second}
       </div>
     </div>

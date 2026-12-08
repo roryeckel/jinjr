@@ -360,5 +360,5 @@ export function TemplateEditor({ lintRange = null }: { lintRange?: [number, numb
     }
   }, [lintRange]);
 
-  return <div ref={host} className="h-full min-h-0 overflow-hidden" data-testid="template-editor" />;
+  return <div ref={host} className="h-full min-h-0 overflow-hidden max-lg:flex max-lg:flex-col" data-testid="template-editor" />;
 }
