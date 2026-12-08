@@ -1,0 +1,81 @@
+name: Release publish
+
+# Stage 3 of the release pipeline (README, "Releasing"): fires when a human
+# publishes the draft release that stage 2 created. That click is the ship
+# decision. Builds the site from the release tag, attaches it to the release as
+# a zip, and deploys it to GitHub Pages. Prereleases get the zip but are not
+# deployed. The dispatch input is the recovery path for a failed publish, and
+# deploys whatever tag it is given.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to (re)deploy, e.g. v0.1.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # attaches the built site to the release
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Tag and package.json agree
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_TAG" != v* ]]; then echo "expected a tag such as v0.1.0, got $RELEASE_TAG"; exit 1; fi
+          node scripts/set-version.mjs --check "${RELEASE_TAG#v}"
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+
+      - name: Attach the built site to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ZIP="$RUNNER_TEMP/jinjr-${RELEASE_TAG#v}.zip"
+          (cd dist && zip -qr "$ZIP" .)
+          gh release upload "$RELEASE_TAG" "$ZIP" --clobber
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

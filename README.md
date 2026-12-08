@@ -86,6 +86,7 @@ pnpm dev
 | `pnpm e2e` | Browser tests against the production build (Playwright) |
 | `pnpm corpus` | Download the model templates used by the corpus tests |
 | `pnpm parity` | Compare the Python engine with the installed `transformers` (needs `pip install transformers`) |
+| `node scripts/set-version.mjs` | Bump or check the version in `package.json` (used by the release workflows) |
 
 The first `dev` or `build` copies the Pyodide runtime into `public/pyodide`, so the built site is self-contained and needs no CDN.
 
@@ -101,9 +102,26 @@ tests/           Unit, fuzz, corpus and builder tests.
 e2e/             Playwright tests.
 ```
 
-### Deploying
+### Hosting
 
-`dist/` is a plain static site with relative paths, so it runs from any folder on any static host. `.github/workflows/deploy.yml` publishes it to GitHub Pages on every push to `main`; enable Pages with "GitHub Actions" as the source in the repository settings.
+`dist/` is a plain static site with relative paths, so it runs from any folder on any static host. Every release also carries the built site as a zip.
+
+## Releasing
+
+Nothing is deployed on a push. The site on GitHub Pages changes only when a release is published, in three steps with two human decisions. Versions follow [semver](https://semver.org).
+
+1. **Prepare.** Run the *Release prepare* workflow from the Actions tab and choose `patch`, `minor` or `major` (or type an exact version such as `1.0.0-rc.1`). It bumps `package.json` on a `release/vX.Y.Z` branch and opens the release PR.
+2. **Merge the release PR** (decision 1). *Release draft* runs the full test suite on the merge commit and creates a draft release `vX.Y.Z` with generated notes. A draft creates no tag and deploys nothing.
+3. **Publish the draft** (decision 2). *Release publish* builds the site from the tag, attaches it to the release as `jinjr-X.Y.Z.zip` and deploys it to GitHub Pages. Prereleases get the zip but are not deployed.
+
+If a step fails, *Release draft* and *Release publish* can be re-run by hand from the Actions tab with a version or tag.
+
+One-time repository setup:
+
+- **Settings → Pages:** set the source to "GitHub Actions".
+- **Settings → Environments → github-pages → Deployment branches and tags:** add the tag rule `v*`. By default this environment accepts deployments from the default branch only, and a release deploys from its tag.
+- **Settings → Actions → General:** enable "Allow GitHub Actions to create and approve pull requests", so *Release prepare* can open the PR.
+- Optional: add a `RELEASE_PAT` secret (fine-grained token for this repo with Contents and Pull requests read/write). GitHub does not start CI on a PR opened with the default token; with the PAT, CI also runs on the release PR itself. Without it, the suite still runs on the merge commit before anything is drafted.
 
 ## Licence
 

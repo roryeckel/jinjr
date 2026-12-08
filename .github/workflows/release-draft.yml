@@ -1,0 +1,100 @@
+name: Release draft
+
+# Stage 2 of the release pipeline (README, "Releasing"): when a release PR
+# merges, run the full suite on the merge commit and create a DRAFT release.
+# A draft creates no tag and deploys nothing; deleting a bad one leaves no
+# trace. Publishing the draft in the GitHub UI is decision 2 and fires stage 3
+# (release-publish.yml). The dispatch inputs are the recovery path, for a draft
+# that was deleted after its PR had merged.
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v. Must equal the version in package.json at the target."
+        required: true
+        type: string
+      target_ref:
+        description: "Commit or branch the release points at (default: main)"
+        required: false
+        default: main
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: release-draft
+  cancel-in-progress: false
+
+jobs:
+  # Pin one commit for the test gate, the version check and the release target,
+  # so a later merge cannot be released without having passed the gate.
+  resolve:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.merged == true &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       startsWith(github.event.pull_request.head.ref, 'release/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      sha: ${{ steps.meta.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || inputs.target_ref }}
+      - name: Resolve version and commit
+        id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          VERSION="${INPUT_VERSION:-${HEAD_REF#release/v}}"
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "expected a release version without leading v"; exit 1
+          fi
+          node scripts/set-version.mjs --check "$VERSION"
+          printf 'version=%s\nsha=%s\n' "$VERSION" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: resolve
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.resolve.outputs.sha }}
+
+  draft:
+    needs: [resolve, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+      SHA: ${{ needs.resolve.outputs.sha }}
+    steps:
+      - name: Create the draft release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "A release v$VERSION already exists. Delete it first if you mean to redo it."; exit 1
+          fi
+          FLAGS=(--draft --target "$SHA" --title "v$VERSION" --generate-notes)
+          # 1.0.0-rc.1 and the like become prereleases, which are not deployed.
+          if [[ "$VERSION" == *-* ]]; then FLAGS+=(--prerelease); fi
+          gh release create "v$VERSION" "${FLAGS[@]}"
+          echo "Draft release v$VERSION created. Review its notes and publish it to deploy." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Delete the release branch
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$HEAD_REF" || echo "branch already gone"

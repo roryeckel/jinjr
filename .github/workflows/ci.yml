@@ -4,22 +4,35 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The release pipeline runs this suite on the exact commit it is about to release.
+  workflow_call:
+    inputs:
+      ref:
+        description: "Commit to test (default: the commit that triggered the caller)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       # The unit tests compare against real Jinja2, the version Pyodide ships.

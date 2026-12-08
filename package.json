@@ -1,7 +1,7 @@
 {
   "name": "jinjr",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.0.0",
   "description": "The regexr of Jinja2 chat templates for LLMs: render, trace, lint and learn.",
   "type": "module",
   "license": "MIT",

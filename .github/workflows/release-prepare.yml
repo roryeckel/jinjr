@@ -1,0 +1,103 @@
+name: Release prepare
+
+# Stage 1 of the release pipeline (README, "Releasing"): bump the version on a
+# release/vX.Y.Z branch and open the release PR. Merging that PR is decision 1;
+# stage 2 (release-draft.yml) fires on the merge.
+#
+# With the default token, GitHub does not start CI on the PR this workflow
+# opens. That is safe, because stage 2 runs the full suite on the merge commit
+# before it drafts anything. To also see CI on the PR itself, add a RELEASE_PAT
+# secret (fine-grained: this repo, Contents RW + Pull requests RW).
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Which part of the version to bump"
+        required: true
+        default: minor
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+      version:
+        description: "Or an exact version without leading v, e.g. 1.0.0-rc.1 (overrides the bump)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release-prepare
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.RELEASE_PAT || github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          token: ${{ secrets.RELEASE_PAT || github.token }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Bump the version
+        id: version
+        shell: bash
+        env:
+          REQUEST: ${{ inputs.version || inputs.bump }}
+        run: |
+          set -euo pipefail
+          CURRENT="$(node -p "require('./package.json').version")"
+          VERSION="$(node scripts/set-version.mjs "$REQUEST")"
+          echo "$CURRENT -> $VERSION"
+          printf 'current=%s\nversion=%s\n' "$CURRENT" "$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Guard duplicates
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          for REF in "refs/tags/v$VERSION" "refs/heads/release/v$VERSION"; do
+            if git ls-remote --exit-code origin "$REF" >/dev/null; then
+              echo "$REF already exists. Delete it or pick another version."; exit 1
+            fi
+          done
+
+      - name: Commit, push, open the release PR
+        shell: bash
+        env:
+          CURRENT: ${{ steps.version.outputs.current }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          BRANCH="release/v$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git commit -am "chore(release): $VERSION"
+          git push origin "$BRANCH"
+          {
+            echo "## Release v$VERSION"
+            echo ""
+            echo "Version bump from \`$CURRENT\` to \`$VERSION\` in \`package.json\`."
+            echo ""
+            echo "1. **Merging this PR** runs the full test suite on the merge commit and then creates a draft release \`v$VERSION\` with generated notes."
+            echo "2. **Publishing that draft** builds the site from the tag, attaches it to the release and deploys it to GitHub Pages."
+            echo ""
+            echo "Closing this PR without merging releases nothing."
+          } > "$RUNNER_TEMP/pr-body.md"
+          if ! gh pr create --base "$BASE" --head "$BRANCH" --title "Release v$VERSION" --body-file "$RUNNER_TEMP/pr-body.md"; then
+            git push origin --delete "$BRANCH" || true
+            echo "Could not open the release PR. With the default token this needs Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests'."
+            exit 1
+          fi

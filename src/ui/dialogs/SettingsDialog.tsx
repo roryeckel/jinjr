@@ -54,6 +54,7 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
         <p className="rounded-md bg-sunken px-2.5 py-2 text-[11.5px] text-muted">
           jinjr has no server. Templates, conversations and keys stay in this browser's storage; a share link carries the template and inputs inside the link itself, never your keys.
         </p>
+        <p className="text-right font-mono text-[11px] text-faint">jinjr v{__APP_VERSION__}</p>
       </div>
     </Dialog>
   );
