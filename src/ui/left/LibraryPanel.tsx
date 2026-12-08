@@ -32,9 +32,13 @@ export async function loadRepo(repo: string, revision?: string): Promise<string 
 export function useSaveCurrent() {
   return async () => {
     const state = useStore.getState();
-    await saveTemplate(toShared(state.ws));
+    // A lesson's template is saved as a copy; Save keeps pointing at the user's own template.
+    const { item, replaced } = await saveTemplate(toShared(state.ws), state.lessonId ? null : state.savedId);
+    const now = useStore.getState();
+    // Unless another template was loaded while this one was being written.
+    if (now.ws === state.ws && !now.lessonId) useStore.setState({ savedId: item.id });
     window.dispatchEvent(new Event("jinjr:saved"));
-    state.notify(`Saved “${state.ws.name}” in this browser`);
+    state.notify(replaced ? `Updated “${state.ws.name}” in this browser` : `Saved “${state.ws.name}” in this browser`);
   };
 }
 
@@ -57,7 +61,7 @@ export function LibraryPanel() {
       <Heading>Saved in this browser</Heading>
       {saved.map((item) => (
         <div key={item.id} className="group flex items-center">
-          <button type="button" className={rowClass} onClick={() => replaceWs(fromShared(item.workspace))}>
+          <button type="button" className={rowClass} onClick={() => replaceWs(fromShared(item.workspace), { savedId: item.id })}>
             <span className="block truncate text-[12.5px] font-medium">{item.workspace.name}</span>
             <span className="block text-[11px] text-muted">{new Date(item.savedAt).toLocaleString()}</span>
           </button>

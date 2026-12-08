@@ -121,16 +121,42 @@ export function toShared(ws: Workspace): SharedWorkspace {
   return { name, template, messages, tools, documents, vars, continueFinal, source, tokenizer };
 }
 
-export function fromShared(data: Partial<SharedWorkspace>): Workspace {
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+const list = (value: unknown): unknown[] | null => (Array.isArray(value) ? value : null);
+
+/**
+ * Builds a workspace from data that came from outside: a share link, a saved
+ * file, the browser's storage. Anything that is missing or has the wrong shape
+ * falls back to a default, so a damaged or hand-edited link cannot break the page.
+ */
+export function fromShared(input: unknown): Workspace {
   const base = defaultWorkspace();
+  const data = isRecord(input) ? input : {};
+  const source = isRecord(data.source) ? data.source : null;
+  const tokenizer = isRecord(data.tokenizer) ? data.tokenizer : {};
+  const repo = text(tokenizer.repo);
   return {
-    ...base,
-    ...data,
-    name: typeof data.name === "string" ? data.name : "Shared template",
-    template: typeof data.template === "string" ? data.template : base.template,
-    messages: Array.isArray(data.messages) ? data.messages : base.messages,
-    vars: data.vars && typeof data.vars === "object" ? data.vars : base.vars,
-    tokenizer: { ...base.tokenizer, addedTokens: [], ...(data.tokenizer ?? {}) },
+    name: text(data.name) ?? "Shared template",
+    template: text(data.template) ?? base.template,
+    messages: Array.isArray(data.messages) ? (data.messages.filter(isRecord) as Message[]) : base.messages,
+    tools: list(data.tools),
+    documents: list(data.documents),
+    vars: isRecord(data.vars) ? data.vars : base.vars,
+    continueFinal: data.continueFinal === true,
+    source: source && {
+      repo: text(source.repo),
+      revision: text(source.revision),
+      templateName: text(source.templateName),
+      origin: text(source.origin),
+    },
     siblings: [],
+    tokenizer: {
+      addBosToken: typeof tokenizer.addBosToken === "boolean" ? tokenizer.addBosToken : null,
+      addedTokens: Array.isArray(tokenizer.addedTokens) ? tokenizer.addedTokens.filter((token) => typeof token === "string") : [],
+      ...(repo ? { repo } : {}),
+      hasTokenizerJson: tokenizer.hasTokenizerJson === true,
+    },
   };
 }

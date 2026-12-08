@@ -1,6 +1,7 @@
 /** A plain-language overview of the template: what it reads, what it writes, how it is structured. */
 import { useMemo } from "react";
 import { findGuards } from "../../core/analyze/lints";
+import { unseenCaptures } from "../../core/coverage";
 import { ALWAYS_PASSED, KNOWN_VARIABLES } from "../../core/analyze/variables";
 import type { StmtSeg } from "../../core/lexer";
 import type { BlockNode, Node } from "../../core/structure";
@@ -17,7 +18,14 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function Outline({ nodes, depth = 0 }: { nodes: Node[]; depth?: number }) {
+/** Tags inside captures the trace saw nothing of; see unseenCaptures. */
+function useUnseen(): Set<number> | null {
+  const analysis = useStore((s) => s.analysis);
+  const trace = useStore(currentTrace);
+  return useMemo(() => (trace ? unseenCaptures(analysis, trace) : null), [analysis, trace]);
+}
+
+function Outline({ nodes, depth = 0, unseen }: { nodes: Node[]; depth?: number; unseen: Set<number> | null }) {
   const lexed = useStore((s) => s.analysis.lexed);
   const trace = useStore(currentTrace);
   const pinned = useStore((s) => s.pinned?.seg);
@@ -28,7 +36,8 @@ function Outline({ nodes, depth = 0 }: { nodes: Node[]; depth?: number }) {
         block.branches.map((branch) => {
           const tag = lexed.segments[branch.tag] as StmtSeg;
           const head = lexed.source.slice(tag.innerStart, tag.innerEnd).replace(/\s+/g, " ").trim();
-          const marked = ["if", "for", "macro"].includes(block.type);
+          // Inside a capture that was never printed, the trace cannot tell whether a branch ran.
+          const marked = ["if", "for", "macro"].includes(block.type) && !unseen?.has(branch.tag);
           const hits = branch.label === "for" ? trace?.iterations.get(branch.tag) : trace?.branchHits.get(branch.tag);
           return (
             <div key={branch.tag}>
@@ -54,7 +63,7 @@ function Outline({ nodes, depth = 0 }: { nodes: Node[]; depth?: number }) {
                   </span>
                 )}
               </button>
-              <Outline nodes={branch.children} depth={depth + 1} />
+              <Outline nodes={branch.children} depth={depth + 1} unseen={unseen} />
             </div>
           );
         }),
@@ -83,6 +92,7 @@ export function ExplainPanel() {
   }, [segments]);
   const provided = new Set([...Object.keys(vars), ...ALWAYS_PASSED]);
   const hasBlocks = analysis.structure.root.some((n) => n.kind === "block");
+  const unseen = useUnseen();
 
   return (
     <div className="h-full overflow-auto p-3">
@@ -141,7 +151,7 @@ export function ExplainPanel() {
 
       <Section title="Structure">
         {hasBlocks ? (
-          <Outline nodes={analysis.structure.root} />
+          <Outline nodes={analysis.structure.root} unseen={unseen} />
         ) : (
           <p className="text-muted">No loops or conditions.</p>
         )}

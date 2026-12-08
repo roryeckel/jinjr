@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { encodeShare } from "../src/core/share";
 
 const output = (page: Page) => page.getByTestId("output");
 
@@ -128,6 +129,74 @@ test("a template imported during a lesson replaces the lesson and is kept", asyn
   await page.waitForTimeout(800);
   await page.reload();
   await expect(output(page)).toContainText("imported");
+});
+
+test("saving again updates the saved template instead of adding another", async ({ page }) => {
+  const save = page.locator("header").getByRole("button", { name: "Save" });
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("Saved “ChatML starter”");
+  await setTemplate(page, "{{ messages | length }} messages, second version");
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("Updated “ChatML starter”");
+
+  await page.locator("header").getByRole("button", { name: "Library" }).click();
+  await expect(page.getByRole("button", { name: /^ChatML starter/ })).toHaveCount(1);
+
+  // Saving under a new name keeps the earlier entry.
+  await page.getByLabel("Template name").fill("Second");
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("Saved “Second”");
+  await expect(page.getByRole("button", { name: /^Second/ })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /^ChatML starter/ })).toHaveCount(1);
+
+  // The link to the saved entry survives a reload.
+  await page.waitForTimeout(600);
+  await page.reload();
+  await setTemplate(page, "third version");
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("Updated “Second”");
+
+  // A different template that happens to carry a saved name does not replace that entry.
+  await page.locator("header").getByRole("button", { name: "Library" }).click();
+  await page.getByRole("button", { name: /^Header tokens/ }).click();
+  await page.getByLabel("Template name").fill("Second");
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("Saved “Second”");
+  await expect(page.getByRole("button", { name: /^Second/ })).toHaveCount(2);
+});
+
+test("a template that does not parse lists its own variables, not the last valid ones", async ({ page }) => {
+  await setTemplate(page, "{{ first_name }}");
+  await pythonReady(page);
+  const reads = page.locator("section", { hasText: /^Reads/ });
+  await expect(reads).toContainText("first_name");
+  // Unclosed block: Python Jinja2 cannot parse it, so the list is estimated from the text.
+  await setTemplate(page, "{% if second_name %}x");
+  await expect(reads).toContainText("second_name", { timeout: 15_000 });
+  await expect(reads).not.toContainText("first_name");
+});
+
+test("code captured into a variable that is never printed is not called dead", async ({ page }) => {
+  // The branch runs, but `note` never reaches the prompt, so the trace has nothing on it.
+  await setTemplate(page, "{% set note %}{% if messages %}some{% else %}none{% endif %}{% endset %}{% if tools %}T{% endif %}done");
+  await pythonReady(page);
+  await expect(output(page)).toHaveText("done");
+  const outline = page.locator("section", { hasText: /^Structure/ });
+  // Only `if tools` is known not to have run.
+  await expect(outline.getByText("not taken")).toHaveCount(1);
+  await expect(page.locator(".cm-content .j-dead")).toHaveText(["T"]);
+});
+
+test("a share link with the wrong shape opens with defaults instead of a blank page", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  // Valid compression of JSON whose fields have the wrong types.
+  const hash = encodeShare({ name: 7, template: "Hello {{ messages | length }}", messages: "none", tools: {}, vars: [] });
+  await page.goto("./" + hash);
+  await page.reload();
+  await expect(output(page)).toContainText("Hello 4");
+  await expect(page.getByLabel("Template name")).toHaveValue("Shared template");
+  expect(errors).toEqual([]);
 });
 
 test("the builder writes a template that renders", async ({ page }) => {

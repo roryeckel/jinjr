@@ -43,14 +43,19 @@ function ExportMenu() {
 
   const patchConfig = async (file: File | undefined) => {
     if (!file) return;
+    let config: unknown;
     try {
-      const config = JSON.parse(await file.text());
-      config.chat_template = ws().template;
-      download(file.name, JSON.stringify(config, null, 2) + "\n", "application/json");
-      notify(`Downloaded ${file.name} with the new chat_template`);
+      config = JSON.parse(await file.text());
     } catch {
       notify("That file is not valid JSON");
+      return;
     }
+    if (typeof config !== "object" || config === null || Array.isArray(config)) {
+      notify(`${file.name} is not a config file: it should hold a JSON object`);
+      return;
+    }
+    download(file.name, JSON.stringify({ ...config, chat_template: ws().template }, null, 2) + "\n", "application/json");
+    notify(`Downloaded ${file.name} with the new chat_template`);
   };
 
   return (

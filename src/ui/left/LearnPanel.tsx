@@ -89,9 +89,9 @@ function ActiveLesson({ lesson, done, onDone }: { lesson: Lesson; done: boolean;
 
   const start = (target: Lesson) => useStore.getState().replaceWs(lessonWorkspace(target), { lesson: true });
   const leave = () => {
-    const { lessonBackup, replaceWs } = useStore.getState();
+    const { lessonBackup, replaceWs, savedId } = useStore.getState();
     // Replacing the workspace with a non-lesson one also ends the lesson.
-    if (lessonBackup) replaceWs(lessonBackup);
+    if (lessonBackup) replaceWs(lessonBackup, { savedId });
     else useStore.setState({ lessonId: null, lessonBackup: null });
   };
 

@@ -89,7 +89,9 @@ export function TokensPanel() {
       </div>
       {bosCount > 1 && (
         <p className="shrink-0 border-b border-line bg-warn-soft px-3 py-1.5 text-[12px] text-warn">
-          Double BOS: the prompt now starts with {bosCount} BOS tokens. The template already writes one, and add_special_tokens made the tokenizer add another.
+          {addSpecial
+            ? `Double BOS: the prompt has ${bosCount} BOS tokens. The template already writes BOS, and add_special_tokens made the tokenizer add another.`
+            : `The prompt has ${bosCount} BOS tokens, and the template wrote all of them. BOS belongs once, at the very start; check that it is not written inside the message loop.`}
         </p>
       )}
       {error && <p className="px-3 py-1.5 text-[12px] text-accent">{error}</p>}

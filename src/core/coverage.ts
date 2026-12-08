@@ -6,13 +6,34 @@ import type { Analysis, Trace } from "./trace";
 const MARKED_BLOCKS: BlockType[] = ["if", "for", "macro"];
 const CAPTURING: BlockType[] = ["set", "filter", "call"];
 
-/** Segment indices that were never reached. Parts jinjr could not trace are left out. */
-export function deadSegments(analysis: Analysis, trace: Trace): Set<number> {
+export interface Coverage {
+  /** Segments that were never reached. Parts jinjr could not trace are left out. */
+  dead: Set<number>;
+  /**
+   * Segments inside a capture (`{% set x %}…{% endset %}`, `filter`, `call`)
+   * that was reached, but whose text never got to the prompt: the variable is
+   * only tested, say, or printed in a branch that did not run.
+   *
+   * The trace is read off the output, so for these it has nothing to say: the
+   * code may well have run. They are unknown, never "did not run".
+   */
+  unseen: Set<number>;
+}
+
+export function coverage(analysis: Analysis, trace: Trace): Coverage {
   const { segments } = analysis.lexed;
   const { info, root } = analysis.structure;
   const blockOfBranch = new Map<number, BlockType>();
+  const hidden = new Set<number>();
   walkBlocks(root, (block) => {
     for (const branch of block.branches) blockOfBranch.set(branch.tag, block.type);
+    if (!CAPTURING.includes(block.type) || trace.untraced.includes(block.type)) return;
+    // Nested captures are covered by the outermost one.
+    if (info[block.open].blocks.some((type) => CAPTURING.includes(type))) return;
+    for (let seg = block.open + 1; seg < block.close; seg++) {
+      if (trace.segHits.has(seg) || trace.branchHits.has(seg)) return;
+    }
+    for (let seg = block.open + 1; seg < block.close; seg++) hidden.add(seg);
   });
 
   const memo = new Map<number, boolean>();
@@ -23,6 +44,8 @@ export function deadSegments(analysis: Analysis, trace: Trace): Set<number> {
     const type = blockOfBranch.get(tag)!;
     let result: boolean;
     if (trace.untraced.includes(type)) result = true;
+    // Nothing was seen of this capture, so it counts as run whenever the code around it ran.
+    else if (hidden.has(tag)) result = ran(info[tag].branch);
     else if (MARKED_BLOCKS.includes(type)) result = (trace.branchHits.get(tag) ?? 0) > 0;
     else result = ran(info[tag].branch);
     memo.set(tag, result);
@@ -49,8 +72,14 @@ export function deadSegments(analysis: Analysis, trace: Trace): Set<number> {
     const captured = blocks.some((type) => CAPTURING.includes(type));
     if (captured ? !ran(branch) : !trace.segHits.has(i)) dead.add(i);
   });
-  return dead;
+
+  // A capture in code that did not run is dead, not unknown.
+  const unseen = new Set([...hidden].filter((seg) => segments[seg].kind !== "comment" && !dead.has(seg)));
+  return { dead, unseen };
 }
+
+export const deadSegments = (analysis: Analysis, trace: Trace): Set<number> => coverage(analysis, trace).dead;
+export const unseenCaptures = (analysis: Analysis, trace: Trace): Set<number> => coverage(analysis, trace).unseen;
 
 /** The segment containing a source offset. */
 export function segmentAt(segments: Segment[], offset: number): Segment | undefined {

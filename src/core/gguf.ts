@@ -154,8 +154,21 @@ export function isHubUrl(url: string): boolean {
   }
 }
 
+/**
+ * The address of the file itself. On the Hub, the page people copy from the
+ * address bar (`/org/model/blob/main/x.gguf`) is a web page about the file;
+ * the file is at the same path under `/resolve/`.
+ */
+export function ggufFileUrl(url: string): string {
+  if (!isHubUrl(url)) return url;
+  const parsed = new URL(url);
+  parsed.pathname = parsed.pathname.replace(/^(\/[^/]+\/[^/]+)\/blob\//, "$1/resolve/");
+  return parsed.href;
+}
+
 /** Reads the header of a remote GGUF file (only the first few megabytes are downloaded). */
-export async function importGgufUrl(url: string, token?: string): Promise<TemplateBundle> {
+export async function importGgufUrl(address: string, token?: string): Promise<TemplateBundle> {
+  const url = ggufFileUrl(address);
   const { gguf } = await import("@huggingface/gguf");
   // A .gguf URL can point anywhere; the token goes to the Hub and nowhere else.
   const headers = token && isHubUrl(url) ? { Authorization: `Bearer ${token}` } : undefined;

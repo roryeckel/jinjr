@@ -54,7 +54,9 @@ async function renderNow() {
   useStore.setState({
     flipped,
     prefix,
-    ...(variables ? { variables, variablesExact: true } : {}),
+    // Python cannot list the variables of a template it cannot parse; estimate them
+    // from the text as typed, so the list never describes an earlier version of the template.
+    ...(variables ? { variables, variablesExact: true } : { variables: guessVariables(analysis), variablesExact: false }),
   });
   await hf;
 }
