@@ -463,6 +463,66 @@ test("on a phone a long pane scrolls inside and keeps its footer and table heade
   expect(headBox.y + headBox.height).toBeLessThanOrEqual(toolsBox.y + toolsBox.height);
 });
 
+/** Whether the highlighted template code is inside the visible part of the editor. */
+async function highlightShown(page: Page) {
+  const editor = (await page.getByTestId("template-editor").boundingBox())!;
+  const mark = (await page.locator(".cm-content .j-focus, .cm-content .j-step").first().boundingBox())!;
+  return mark.y >= editor.y && mark.y + mark.height <= editor.y + editor.height;
+}
+// Many templates in the wild are one very long line; the editor wraps it over dozens of rows.
+const ONE_LINE = Array.from({ length: 400 }, (_, i) => `{{ "seg${i}" }} `).join("");
+
+test("pinning output scrolls a one-line template to the code that wrote it", async ({ page }) => {
+  await setTemplate(page, ONE_LINE);
+  await pythonReady(page);
+  const piece = (text: string) => output(page).locator("[data-span]", { hasText: new RegExp(`^${text}$`) });
+  await page.getByTestId("template-editor").locator(".cm-scroller").evaluate((scroller) => scroller.scrollTo(0, 0));
+  await piece("seg399").click();
+  await expect.poll(() => highlightShown(page)).toBe(true);
+  await piece("seg0").click();
+  await expect.poll(() => highlightShown(page)).toBe(true);
+  await piece("seg200").click();
+  await expect.poll(() => highlightShown(page)).toBe(true);
+});
+
+test("on a phone, stepping through a one-line template shows the code without moving the page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setTemplate(page, ONE_LINE);
+  await pythonReady(page);
+  await page.getByRole("tab", { name: "Trace" }).click();
+  const step = page.getByRole("button", { name: /^Step/ });
+  await step.scrollIntoViewIfNeeded();
+  const before = await page.evaluate(() => window.scrollY);
+  // Go most of the way through, then check where the editor is, without leaving the step controls.
+  await page.getByRole("slider").fill("700");
+  await step.click();
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
+  await expect(page.locator(".cm-content .j-step")).toHaveCount(1);
+  await expect
+    .poll(async () => {
+      const scroller = (await page.getByTestId("template-editor").locator(".cm-scroller").boundingBox())!;
+      const mark = (await page.locator(".cm-content .j-step").first().boundingBox())!;
+      return mark.y >= scroller.y && mark.y + mark.height <= scroller.y + scroller.height;
+    })
+    .toBe(true);
+});
+
+test("on a phone, code stepped to while the editor was off screen is in view on coming back to it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Long words wrap early, which makes the height of lines the editor has not drawn hard for it to estimate.
+  const lines = Array.from({ length: 600 }, (_, i) => `{{ "row${i}" }}${" a_word_of_twenty_five_chars".repeat((i * 7) % 12)}`);
+  await setTemplate(page, lines.join("\n"));
+  await pythonReady(page);
+  await page.getByRole("tab", { name: "Trace" }).click();
+  const step = page.getByRole("button", { name: /^Step/ });
+  await step.scrollIntoViewIfNeeded();
+  await expect(page.getByTestId("template-editor")).not.toBeInViewport();
+  await page.getByRole("slider").fill("900");
+  await step.click();
+  await page.getByTestId("template-editor").scrollIntoViewIfNeeded();
+  await expect.poll(() => highlightShown(page)).toBe(true);
+});
+
 test("the builder writes a template that renders", async ({ page }) => {
   await page.locator("header").getByRole("button", { name: "Build" }).click();
   await page.getByRole("button", { name: "Header tokens" }).click();
