@@ -1,0 +1,110 @@
+# jinjr
+
+**The regexr of Jinja2 chat templates for LLMs.** Paste or import a chat template, give it a conversation, and see exactly which piece of template code wrote each character of the prompt.
+
+![jinjr: pointing at a line of the prompt highlights the template expression and loop iteration that wrote it](docs/screenshot.png)
+
+A chat template is the small Jinja2 program in a model's `tokenizer_config.json` that turns messages, tools and options into the exact string the model reads. They are hard to learn and easy to get subtly wrong: whitespace control, a 5 KB template on one line, a doubled BOS token, a system prompt that silently disappears. jinjr renders templates the way `transformers` does and explains the result.
+
+It is a static site. There is no server: templates render in your browser.
+
+## What it does
+
+**Render**
+
+- Two engines side by side: real Python Jinja2 (through Pyodide), configured exactly like `transformers.apply_chat_template`, and `@huggingface/jinja`, which transformers.js and the Hub widgets use. Any disagreement between them is reported.
+- Inputs as a form or as JSON: messages (including content parts, tool calls, reasoning), tools, documents, and every variable the template reads (`add_generation_prompt`, `enable_thinking`, `bos_token`, ...), detected automatically.
+- `continue_final_message` is emulated the way transformers does it.
+
+**Understand**
+
+- **Trace.** Point at any part of the output to highlight the template code that wrote it, with its loop iteration. Point at template code to see everything it wrote.
+- **Coverage.** Branches that did not run with the current inputs are faded, and loops show how many times they ran.
+- **Step through.** Play the render back piece by piece.
+- **Hover docs.** Every tag, filter, test, variable and delimiter explains itself, including what whitespace it strips. The same 235 entries are a searchable reference.
+- **Whitespace and special tokens** are drawn visibly in the output, coloured by turn, with `{% generation %}` spans marked.
+
+**Check**
+
+- **Capability matrix.** Runs ten kinds of conversation (system prompt, tools, tool calls, reasoning, images, documents, ...) through both engines and shows which work, which fail and which silently drop content.
+- **Lints.** Doubled BOS, an ignored generation prompt, history rewriting that breaks prompt caching (prefix stability), `strftime_now`, constructs transformers.js cannot run, and more.
+- **Diff** between engines, with and without the generation prompt, and across turns.
+- **Tokens.** Load the model's tokenizer to see token boundaries, ids and the count.
+- **Run.** Send the conversation to a hosted model through OpenRouter with your own key, then append the reply to see how the template formats it on the next turn.
+
+**Build and share**
+
+- Import from the Hugging Face Hub by model id (named templates, `chat_template.jinja`, GGUF files), from a file (`.jinja`, `tokenizer_config.json`, `.gguf`, ...), or by pasting.
+- A builder that writes a clean, commented template from a few choices (ChatML, header tokens, `[INST]` blocks or turn markers; system prompt, tools, reasoning, BOS).
+- Save templates in the browser, export as `.jinja`, `chat_template.json`, a patched `tokenizer_config.json` or a Python snippet, and share a link that carries the template and inputs in the URL.
+- Eight guided lessons, from the messages loop to tool calls and the generation mask.
+
+## How the trace works
+
+Neither engine reports which template code produced which output, so jinjr instruments the template source instead:
+
+1. A lexer that follows Jinja2's rules splits the template into text, `{{ }}`, `{% %}` and `{# #}` segments.
+2. jinjr applies Jinja2's whitespace control (`trim_blocks`, `lstrip_blocks`, `-` and `+`) itself, so each text segment is known exactly as it will be emitted.
+3. It writes a second template in which every segment is wrapped in private-use marker characters, and renders both.
+4. The markers in the second output give the trace. As a guard, that output with the markers removed must equal the clean render character for character. If it does not, jinjr retries with less instrumentation and, failing that, shows the output without a trace rather than a wrong one.
+
+Because this works on the template text, it is the same for both engines.
+
+## How faithful is it?
+
+- `src/engines/transformers_env.py` mirrors the environment in `transformers/utils/chat_template_utils.py`. `pnpm parity` renders every template in the corpus with both and fails on any difference. It was last run against transformers 5.27.0: 429 cases, all identical.
+- The lexer and whitespace rules are fuzzed against real Jinja2 with 2,000 random templates.
+- The tracer is run over the templates of 36 popular models in ten scenarios; every render that succeeds must be traced exactly.
+- Every example in the reference and every lesson solution is rendered against real Jinja2 in the test suite.
+
+The corpus is downloaded on demand (`pnpm corpus`) and is not part of this repository, because each template belongs to its model's licence.
+
+## Privacy
+
+- Templates and conversations stay in your browser. Saved templates live in IndexedDB, settings in local storage.
+- A share link contains the template and inputs, compressed into the part of the URL after `#`, which browsers do not send to servers.
+- Importing a model or loading a tokenizer contacts `huggingface.co`. An optional Hugging Face token is sent only there.
+- Opening the Run tab fetches OpenRouter's public model list. Your key and the conversation are sent to `openrouter.ai` only when you press Send.
+
+## Development
+
+Requires Node 22+, pnpm, and Python 3 with `jinja2` for the tests.
+
+```bash
+pnpm install
+```
+
+```bash
+pnpm dev
+```
+
+| Command | What it does |
+|---|---|
+| `pnpm dev` | Development server |
+| `pnpm build` | Type-check and build the static site into `dist/` |
+| `pnpm test` | Unit and differential tests (Vitest, needs `python3` with `jinja2`) |
+| `pnpm e2e` | Browser tests against the production build (Playwright) |
+| `pnpm corpus` | Download the model templates used by the corpus tests |
+| `pnpm parity` | Compare the Python engine with the installed `transformers` (needs `pip install transformers`) |
+
+The first `dev` or `build` copies the Pyodide runtime into `public/pyodide`, so the built site is self-contained and needs no CDN.
+
+### Layout
+
+```
+src/core/        Lexer, whitespace rules, instrumentation, trace decoding, analysis. No UI code.
+src/engines/     The two engines, their Web Workers and the transformers-equivalent environment.
+src/state/       Store and render loop.
+src/ui/          React interface.
+src/lessons/     Guided lessons.
+tests/           Unit, fuzz, corpus and builder tests.
+e2e/             Playwright tests.
+```
+
+### Deploying
+
+`dist/` is a plain static site with relative paths, so it runs from any folder on any static host. `.github/workflows/deploy.yml` publishes it to GitHub Pages on every push to `main`; enable Pages with "GitHub Actions" as the source in the repository settings.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for third-party code.

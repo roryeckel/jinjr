@@ -1,0 +1,20 @@
+jinjr
+Copyright (c) 2026 jinjr contributors. Released under the MIT License (see LICENSE).
+
+Third-party code
+----------------
+
+src/engines/transformers_env.py reproduces the Jinja environment and the
+message preparation of `transformers/utils/chat_template_utils.py` from
+Hugging Face Transformers (https://github.com/huggingface/transformers),
+Copyright The HuggingFace Team, licensed under the Apache License 2.0
+(https://www.apache.org/licenses/LICENSE-2.0). It was rewritten for use in
+the browser; the behaviour is kept identical on purpose and is checked
+against the library by `pnpm parity`.
+
+The app ships Pyodide (MPL-2.0) and Jinja2 and MarkupSafe (BSD-3-Clause)
+unmodified, downloaded at build time by scripts/vendor-pyodide.mjs.
+
+Chat templates of third-party models are never part of this repository. They
+are fetched from the Hugging Face Hub at the user's request and stay under
+the licence of the model they belong to.

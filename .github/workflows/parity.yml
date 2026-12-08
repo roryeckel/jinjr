@@ -1,0 +1,32 @@
+# Checks the Python engine against the current transformers release on real
+# model templates. Runs on a schedule rather than on every push because it
+# downloads templates from the Hugging Face Hub.
+name: Parity with transformers
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install transformers jinja2
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: tests/corpus/.cache
+          key: corpus-${{ hashFiles('scripts/fetch-corpus.ts') }}
+      - run: pnpm corpus
+      - run: pnpm parity
+      - run: pnpm exec vitest run tests/corpus.test.ts
