@@ -1,0 +1,188 @@
+import { create } from "zustand";
+import type { PrefixReport } from "../core/analyze/prefix";
+import { decodeShare } from "../core/share";
+import { analyze, type Analysis, type TracedRender } from "../core/trace";
+import { defaultWorkspace, fromShared, toShared, type SharedWorkspace, type Workspace } from "../core/workspace";
+import type { EngineStatus } from "../engines/pool";
+import type { EngineId, RenderResult } from "../engines/types";
+
+export type SideTab = "explain" | "trace" | "matrix" | "lints" | "diff" | "tokens" | "run";
+export type LeftTab = "library" | "learn" | "reference";
+export type DialogId = "import" | "builder" | "settings";
+export type EnginePref = "auto" | EngineId;
+export type Theme = "system" | "light" | "dark";
+
+/** A template segment (and optionally one exact output span) the pointer is on. */
+export interface Focus {
+  seg: number;
+  span?: number;
+  from: "editor" | "output" | "panel";
+}
+
+export interface Settings {
+  theme: Theme;
+  enginePref: EnginePref;
+  showWhitespace: boolean;
+  showTurns: boolean;
+  hfToken: string;
+  openRouterKey: string;
+}
+
+interface State extends Settings {
+  ws: Workspace;
+  /** Static analysis of the current template. */
+  analysis: Analysis;
+  results: Partial<Record<EngineId, TracedRender>>;
+  /** The template the results were rendered from; they are stale while it differs from ws.template. */
+  resultTemplate: Partial<Record<EngineId, string>>;
+  /** Variables the template reads; exact once the Python engine has answered. */
+  variables: string[];
+  variablesExact: boolean;
+  /** The same render with add_generation_prompt flipped, for the lints. */
+  flipped: RenderResult | null;
+  prefix: PrefixReport | null;
+  engineStatus: Record<EngineId, EngineStatus>;
+
+  /** Template range picked in the Lints or Explain tab. */
+  lintRange: [number, number] | null;
+  /** Token count of the current output, once the Tokens tab has computed it. */
+  tokenCount: { repo: string; count: number } | null;
+
+  hover: Focus | null;
+  pinned: Focus | null;
+  /** Position of the trace scrubber (index into trace events), or null when not stepping. */
+  step: number | null;
+
+  sideTab: SideTab;
+  leftTab: LeftTab | null;
+  dialog: DialogId | null;
+  toast: string | null;
+  /** Active lesson, and the workspace to return to when leaving it. */
+  lessonId: string | null;
+  lessonBackup: Workspace | null;
+
+  patchWs(patch: Partial<Workspace>): void;
+  replaceWs(ws: Workspace): void;
+  set(patch: Partial<State>): void;
+  setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void;
+  notify(message: string): void;
+}
+
+const WS_KEY = "jinjr:workspace";
+const SETTINGS_KEY = "jinjr:settings";
+
+const DEFAULT_SETTINGS: Settings = {
+  theme: "system",
+  enginePref: "auto",
+  showWhitespace: true,
+  showTurns: true,
+  hfToken: "",
+  openRouterKey: "",
+};
+
+function readJson<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function initialWorkspace(): Workspace {
+  const shared = decodeShare<SharedWorkspace>(location.hash);
+  if (shared) {
+    history.replaceState(null, "", location.pathname + location.search);
+    return fromShared(shared);
+  }
+  const stored = readJson<SharedWorkspace>(WS_KEY);
+  return stored ? fromShared(stored) : defaultWorkspace();
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+
+export const useStore = create<State>((set, get) => {
+  const ws = initialWorkspace();
+  return {
+    ...DEFAULT_SETTINGS,
+    ...(readJson<Partial<Settings>>(SETTINGS_KEY) ?? {}),
+    ws,
+    analysis: analyze(ws.template),
+    results: {},
+    resultTemplate: {},
+    variables: [],
+    variablesExact: false,
+    flipped: null,
+    prefix: null,
+    engineStatus: { jinja2: { state: "loading" }, hf: { state: "loading" } },
+    lintRange: null,
+    tokenCount: null,
+    hover: null,
+    pinned: null,
+    step: null,
+    sideTab: "explain",
+    leftTab: null,
+    dialog: null,
+    toast: null,
+    lessonId: null,
+    lessonBackup: null,
+
+    patchWs: (patch) => {
+      const next = { ...get().ws, ...patch };
+      set({
+        ws: next,
+        ...(patch.template !== undefined ? { analysis: analyze(next.template), hover: null, pinned: null, step: null, lintRange: null } : {}),
+      });
+    },
+    replaceWs: (next) =>
+      set({ ws: next, analysis: analyze(next.template), results: {}, resultTemplate: {}, hover: null, pinned: null, step: null, prefix: null, lintRange: null, tokenCount: null }),
+    set: (patch) => set(patch),
+    setSetting: (key, value) => {
+      set({ [key]: value } as Pick<State, typeof key>);
+      const { theme, enginePref, showWhitespace, showTurns, hfToken, openRouterKey } = get();
+      localStorage.setItem(
+        SETTINGS_KEY,
+        JSON.stringify({ theme, enginePref, showWhitespace, showTurns, hfToken, openRouterKey }),
+      );
+    },
+    notify: (message) => {
+      clearTimeout(toastTimer);
+      set({ toast: message });
+      toastTimer = setTimeout(() => set({ toast: null }), 3200);
+    },
+  };
+});
+
+// Keep the working copy across reloads (lessons are temporary and are not saved).
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+useStore.subscribe((state, previous) => {
+  if (state.ws === previous.ws || state.lessonId) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(WS_KEY, JSON.stringify(toShared(state.ws)));
+    } catch {
+      // storage full or unavailable: the session still works
+    }
+  }, 400);
+});
+
+/** The engine whose result is shown: Python once it has rendered, the JS engine until then. */
+export function activeEngineId(state: Pick<State, "enginePref" | "results">): EngineId {
+  if (state.enginePref !== "auto") return state.enginePref;
+  return state.results.jinja2 ? "jinja2" : "hf";
+}
+
+export function useActiveResult(): { engine: EngineId; result: TracedRender | undefined; fresh: boolean } {
+  const engine = useStore(activeEngineId);
+  const result = useStore((s) => s.results[engine]);
+  const fresh = useStore((s) => s.resultTemplate[engine] === s.ws.template);
+  return { engine, result, fresh };
+}
+
+/** The trace of the shown result, when it belongs to the current template. */
+export function currentTrace(state: Pick<State, "enginePref" | "results" | "resultTemplate" | "ws">) {
+  const engine = activeEngineId(state);
+  const result = state.results[engine];
+  return result?.ok && state.resultTemplate[engine] === state.ws.template ? result.trace : null;
+}

@@ -1,0 +1,235 @@
+import { BookOpen, ChevronDown, FolderOpen, GraduationCap, Link2, Save, Settings as SettingsIcon, Upload, Wand2 } from "lucide-react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { encodeShare } from "../core/share";
+import { toShared } from "../core/workspace";
+import { useStore, type LeftTab, type SideTab } from "../state/store";
+import { BuilderDialog } from "./dialogs/BuilderDialog";
+import { ImportDialog } from "./dialogs/ImportDialog";
+import { applyTheme, SettingsDialog } from "./dialogs/SettingsDialog";
+import { InputsPanel } from "./InputsPanel";
+import { Badge, Button, copyText, download, IconButton, Menu, MenuItem, Pane, Tabs } from "./kit";
+import { LearnPanel } from "./left/LearnPanel";
+import { LibraryPanel, useSaveCurrent } from "./left/LibraryPanel";
+import { ReferencePanel } from "./left/ReferencePanel";
+import { EngineBanner, OutputView } from "./OutputView";
+import { DiffPanel } from "./side/DiffPanel";
+import { ExplainPanel } from "./side/ExplainPanel";
+import { LintsPanel, useLints } from "./side/LintsPanel";
+import { MatrixPanel } from "./side/MatrixPanel";
+import { RunPanel } from "./side/RunPanel";
+import { TokensPanel } from "./side/TokensPanel";
+import { TracePanel } from "./side/TracePanel";
+import { TemplateEditor } from "./TemplateEditor";
+
+function Logo() {
+  return (
+    <a href="./" className="flex items-center gap-2" aria-label="jinjr home">
+      <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
+        <rect width="32" height="32" rx="7" fill="var(--accent)" />
+        <path d="M5 9.5c4 1.6 18 1.6 22 0v3H5zM8 15h16v2.6H8zM10.5 12h2.8v14h-2.8zM18.7 12h2.8v14h-2.8z" fill="#fff" />
+      </svg>
+      <span className="text-[16px] font-bold tracking-tight">jinjr</span>
+    </a>
+  );
+}
+
+const fileBase = (name: string) => name.replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g, "") || "chat_template";
+
+function ExportMenu() {
+  const notify = useStore((s) => s.notify);
+  const patchInput = useRef<HTMLInputElement>(null);
+  const ws = () => useStore.getState().ws;
+  const copy = async (text: string, what: string) => notify((await copyText(text)) ? `${what} copied` : "Could not copy");
+
+  const patchConfig = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const config = JSON.parse(await file.text());
+      config.chat_template = ws().template;
+      download(file.name, JSON.stringify(config, null, 2) + "\n", "application/json");
+      notify(`Downloaded ${file.name} with the new chat_template`);
+    } catch {
+      notify("That file is not valid JSON");
+    }
+  };
+
+  return (
+    <>
+      <Menu label={<>Export <ChevronDown size={12} /></>} align="right">
+        {(close) => {
+          const item = (label: string, hint: string, action: () => void) => (
+            <MenuItem key={label} hint={hint} onClick={() => { action(); close(); }}>{label}</MenuItem>
+          );
+          return (
+            <>
+              {item("Download .jinja", "The file name transformers saves templates under.", () => download("chat_template.jinja", ws().template))}
+              {item("Download chat_template.json", "A JSON file with a chat_template key.", () =>
+                download("chat_template.json", JSON.stringify({ chat_template: ws().template }, null, 2) + "\n", "application/json"))}
+              {item("Put into a tokenizer_config.json…", "Choose your file; its chat_template is replaced and the result downloaded.", () => patchInput.current?.click())}
+              {item("Copy as JSON string", "Escaped, ready to paste into a config file.", () => void copy(JSON.stringify(ws().template), "JSON string"))}
+              {item("Copy Python snippet", "Sets tokenizer.chat_template.", () =>
+                void copy(`tokenizer.chat_template = ${JSON.stringify(ws().template)}\n`, "Python snippet"))}
+              {item("Download workspace", "Template plus messages, tools and variables.", () =>
+                download(`${fileBase(ws().name)}.jinjr.json`, JSON.stringify(toShared(ws()), null, 2) + "\n", "application/json"))}
+            </>
+          );
+        }}
+      </Menu>
+      <input ref={patchInput} type="file" accept=".json" className="hidden" onChange={(event) => { void patchConfig(event.target.files?.[0]); event.target.value = ""; }} />
+    </>
+  );
+}
+
+function Header() {
+  const name = useStore((s) => s.ws.name);
+  const source = useStore((s) => s.ws.source);
+  const siblings = useStore((s) => s.ws.siblings);
+  const leftTab = useStore((s) => s.leftTab);
+  const lessonId = useStore((s) => s.lessonId);
+  const patchWs = useStore((s) => s.patchWs);
+  const notify = useStore((s) => s.notify);
+  const save = useSaveCurrent();
+
+  const toggleLeft = (tab: LeftTab) => useStore.setState({ leftTab: leftTab === tab ? null : tab });
+  const share = async () => {
+    const url = `${location.origin}${location.pathname}${encodeShare(toShared(useStore.getState().ws))}`;
+    notify((await copyText(url)) ? `Share link copied (${(url.length / 1024).toFixed(1)} KB). It contains the template and inputs.` : "Could not copy the link");
+  };
+  const nav: { id: LeftTab; label: string; icon: ReactNode }[] = [
+    { id: "library", label: "Library", icon: <FolderOpen size={14} /> },
+    { id: "learn", label: "Learn", icon: <GraduationCap size={14} /> },
+    { id: "reference", label: "Reference", icon: <BookOpen size={14} /> },
+  ];
+
+  return (
+    <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line bg-panel px-3 py-1.5">
+      <Logo />
+      <nav className="ml-2 flex items-center gap-0.5" aria-label="Side panels">
+        {nav.map((item) => (
+          <Button key={item.id} variant="ghost" active={leftTab === item.id} aria-pressed={leftTab === item.id} onClick={() => toggleLeft(item.id)}>
+            {item.icon} <span className="hidden lg:inline">{item.label}</span>
+          </Button>
+        ))}
+      </nav>
+      <div className="mx-1 h-5 w-px bg-line max-sm:hidden" />
+      <input
+        aria-label="Template name"
+        className="h-7.5 min-w-24 flex-1 truncate rounded-md border border-transparent bg-transparent px-1.5 text-[13px] font-semibold hover:border-line focus:border-accent focus:outline-none sm:max-w-72"
+        value={name}
+        onChange={(event) => patchWs({ name: event.target.value })}
+      />
+      {lessonId && <Badge tone="accent">lesson</Badge>}
+      {source?.repo && (
+        <a
+          className="hidden items-center gap-1 truncate font-mono text-[11.5px] text-muted hover:text-accent md:flex"
+          href={`https://huggingface.co/${source.repo}`}
+          target="_blank"
+          rel="noreferrer"
+          title={`From ${source.origin ?? "the Hub"}${source.revision ? ` at ${source.revision}` : ""}`}
+        >
+          {source.repo}
+        </a>
+      )}
+      {siblings.length > 1 && (
+        <select
+          aria-label="Template variant"
+          title="This model ships several templates. transformers uses tool_use when tools are passed, otherwise default."
+          className="h-7 rounded-md border border-line bg-panel px-1 text-[12px]"
+          value={source?.templateName}
+          onChange={(event) => {
+            const next = siblings.find((t) => t.name === event.target.value);
+            if (next) patchWs({ template: next.template, source: { ...source, templateName: next.name, origin: next.origin } });
+          }}
+        >
+          {siblings.map((t) => <option key={t.name}>{t.name}</option>)}
+        </select>
+      )}
+      <div className="ml-auto flex items-center gap-1.5">
+        <Button onClick={() => useStore.setState({ dialog: "import" })}><Upload size={13} /> <span className="max-sm:hidden">Import</span></Button>
+        <Button onClick={() => useStore.setState({ dialog: "builder" })} title="Build a new template from a few choices"><Wand2 size={13} /> <span className="hidden xl:inline">Build</span></Button>
+        <Button onClick={() => void save()} title="Save in this browser"><Save size={13} /> <span className="hidden xl:inline">Save</span></Button>
+        <ExportMenu />
+        <Button variant="primary" onClick={() => void share()}><Link2 size={13} /> Share</Button>
+        <IconButton label="Settings" onClick={() => useStore.setState({ dialog: "settings" })}><SettingsIcon size={15} /></IconButton>
+      </div>
+    </header>
+  );
+}
+
+function SideTools() {
+  const tab = useStore((s) => s.sideTab);
+  const lints = useLints();
+  const warnings = lints.filter((l) => l.severity === "warn").length;
+  const items: { id: SideTab; label: string; badge?: ReactNode }[] = [
+    { id: "explain", label: "Explain" },
+    { id: "trace", label: "Trace" },
+    { id: "matrix", label: "Matrix" },
+    { id: "lints", label: "Lints", badge: warnings ? <Badge tone="warn">{warnings}</Badge> : undefined },
+    { id: "diff", label: "Diff" },
+    { id: "tokens", label: "Tokens" },
+    { id: "run", label: "Run" },
+  ];
+  return (
+    <Pane title="Tools" actions={<Tabs items={items} value={tab} onChange={(id) => useStore.setState({ sideTab: id })} />}>
+      {tab === "explain" && <ExplainPanel />}
+      {tab === "trace" && <TracePanel />}
+      {tab === "matrix" && <MatrixPanel />}
+      {tab === "lints" && <LintsPanel />}
+      {tab === "diff" && <DiffPanel />}
+      {tab === "tokens" && <TokensPanel />}
+      {tab === "run" && <RunPanel />}
+    </Pane>
+  );
+}
+
+const LEFT_TITLES: Record<LeftTab, string> = { library: "Library", learn: "Learn", reference: "Reference" };
+
+export function App() {
+  const leftTab = useStore((s) => s.leftTab);
+  const dialog = useStore((s) => s.dialog);
+  const toast = useStore((s) => s.toast);
+  const theme = useStore((s) => s.theme);
+  const lintRange = useStore((s) => s.lintRange);
+  const close = () => useStore.setState({ dialog: null });
+
+  useEffect(() => {
+    applyTheme(theme);
+    if (theme !== "system") return;
+    const media = matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => applyTheme("system");
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, [theme]);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <Header />
+      <EngineBanner />
+      <main className="flex min-h-0 flex-1 gap-2 p-2 max-lg:flex-col max-lg:overflow-auto">
+        {leftTab && (
+          <Pane title={LEFT_TITLES[leftTab]} className="w-80 shrink-0 max-lg:h-[70vh] max-lg:w-full">
+            {leftTab === "library" && <LibraryPanel />}
+            {leftTab === "learn" && <LearnPanel />}
+            {leftTab === "reference" && <ReferencePanel />}
+          </Pane>
+        )}
+        <div className="grid min-h-0 min-w-0 flex-1 grid-cols-2 grid-rows-[minmax(0,11fr)_minmax(0,9fr)] gap-2 max-lg:flex max-lg:flex-none max-lg:flex-col">
+          <Pane title="Template" className="max-lg:h-[60vh]" actions={<span className="text-[11.5px] text-faint">Jinja2 · hover for docs</span>}>
+            <TemplateEditor lintRange={lintRange} />
+          </Pane>
+          <div className="min-h-0 min-w-0 max-lg:h-[60vh] [&>section]:h-full"><OutputView /></div>
+          <div className="min-h-0 min-w-0 max-lg:h-[60vh] [&>section]:h-full"><InputsPanel /></div>
+          <div className="min-h-0 min-w-0 max-lg:h-[60vh] [&>section]:h-full"><SideTools /></div>
+        </div>
+      </main>
+      {dialog === "import" && <ImportDialog onClose={close} />}
+      {dialog === "builder" && <BuilderDialog onClose={close} />}
+      {dialog === "settings" && <SettingsDialog onClose={close} />}
+      {toast && (
+        <div role="status" className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-ink px-3.5 py-2 text-[12.5px] font-medium text-bg shadow-xl">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

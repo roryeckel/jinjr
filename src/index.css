@@ -1,0 +1,301 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #f7f4ef;
+  --panel: #ffffff;
+  --sunken: #f3efe8;
+  --line: #e4ded4;
+  --ink: #1f1b16;
+  --muted: #6f675c;
+  --faint: #a59c8f;
+  --accent: #c8372d;
+  --accent-ink: #ffffff;
+  --accent-soft: #fbe6e2;
+  --good: #2f7d4f;
+  --good-soft: #e2f3e8;
+  --warn: #a8610a;
+  --warn-soft: #fbefd6;
+  --info: #2c6aa8;
+  --info-soft: #e3eefa;
+  --hl: #ffe08a;
+  --hl-strong: #ffc94a;
+  --token: #e9e3f7;
+  --token-ink: #55389a;
+
+  --syn-delim: #a59c8f;
+  --syn-stmt: #c8372d;
+  --syn-kw: #a23a8f;
+  --syn-filter: #0f7b7b;
+  --syn-attr: #2c6aa8;
+  --syn-str: #3f7d2c;
+  --syn-num: #a8610a;
+  --syn-comment: #9a9186;
+
+  --turn-0: #dcebfb;
+  --turn-1: #dff3df;
+  --turn-2: #fbeccc;
+  --turn-3: #eee0f8;
+  --turn-4: #d8f1f0;
+  --turn-5: #fbdfe6;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #161412;
+  --panel: #1e1b18;
+  --sunken: #191715;
+  --line: #35302a;
+  --ink: #ece6dc;
+  --muted: #a39a8d;
+  --faint: #6d655b;
+  --accent: #f0675a;
+  --accent-ink: #1a0d0b;
+  --accent-soft: #3b1f1b;
+  --good: #6fcf97;
+  --good-soft: #1c3226;
+  --warn: #e7a84a;
+  --warn-soft: #3a2c14;
+  --info: #7db5ea;
+  --info-soft: #1a2c3e;
+  --hl: #6b5514;
+  --hl-strong: #96761a;
+  --token: #33294d;
+  --token-ink: #c8b6f5;
+
+  --syn-delim: #7a7166;
+  --syn-stmt: #f0675a;
+  --syn-kw: #d58bc8;
+  --syn-filter: #5cc8c8;
+  --syn-attr: #7db5ea;
+  --syn-str: #9fd17f;
+  --syn-num: #e7a84a;
+  --syn-comment: #776f64;
+
+  --turn-0: #1d3147;
+  --turn-1: #1e3823;
+  --turn-2: #40330f;
+  --turn-3: #35244a;
+  --turn-4: #173938;
+  --turn-5: #46202c;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-sunken: var(--sunken);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-good: var(--good);
+  --color-good-soft: var(--good-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-variant-ligatures: none;
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+
+/* ---- Template editor (CodeMirror) ---------------------------------------- */
+.cm-editor {
+  height: 100%;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.cm-editor.cm-focused {
+  outline: none;
+}
+.cm-editor .cm-scroller {
+  font-family: var(--font-mono);
+  line-height: 1.6;
+}
+.cm-editor .cm-content {
+  padding: 10px 0;
+  caret-color: var(--accent);
+}
+.cm-editor .cm-gutters {
+  background: var(--panel);
+  color: var(--faint);
+  border-right: 1px solid var(--line);
+}
+.cm-editor .cm-activeLineGutter,
+.cm-editor .cm-activeLine {
+  background: color-mix(in srgb, var(--sunken) 70%, transparent);
+}
+.cm-editor .cm-selectionBackground,
+.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: color-mix(in srgb, var(--info) 28%, transparent);
+}
+.cm-editor .cm-cursor {
+  border-left-color: var(--accent);
+}
+.cm-editor .cm-tooltip {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.16);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+.j-delim { color: var(--syn-delim); }
+.j-stmt { color: var(--syn-stmt); font-weight: 600; }
+.j-kw { color: var(--syn-kw); }
+.j-filter { color: var(--syn-filter); }
+.j-test { color: var(--syn-filter); font-style: italic; }
+.j-attr { color: var(--syn-attr); }
+.j-str { color: var(--syn-str); }
+.j-num { color: var(--syn-num); }
+.j-op { color: var(--muted); }
+.j-comment { color: var(--syn-comment); font-style: italic; }
+.j-text { color: var(--ink); }
+.j-tag { background: color-mix(in srgb, var(--sunken) 80%, transparent); border-radius: 3px; }
+.j-dead { opacity: 0.38; }
+.j-focus { background: var(--hl); border-radius: 3px; box-shadow: 0 0 0 1px var(--hl-strong); }
+.j-step { background: var(--accent-soft); border-radius: 3px; box-shadow: 0 0 0 1px var(--accent); }
+.j-lint { text-decoration: underline wavy var(--warn); text-underline-offset: 3px; }
+.j-error-line { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.j-count {
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--info-soft);
+  color: var(--info);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+.j-tip {
+  max-width: 380px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.j-tip-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px; }
+.j-tip-name { font-family: var(--font-mono); font-weight: 600; color: var(--ink); }
+.j-tip-cat { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--faint); }
+.j-tip-inline, .inline-code { font-family: var(--font-mono); font-size: 0.94em; padding: 0 3px; border-radius: 4px; background: var(--sunken); color: var(--ink); }
+.j-tip-detail { margin-top: 4px; color: var(--muted); }
+.j-tip-code {
+  margin-top: 6px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  background: var(--sunken);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+}
+.j-tip-run { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); color: var(--muted); }
+
+/* ---- Output ---------------------------------------------------------------- */
+.out {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+.out .p { border-radius: 2px; cursor: default; }
+.out .p-expr { text-decoration: underline dotted color-mix(in srgb, var(--muted) 55%, transparent); text-underline-offset: 4px; }
+.out .tok {
+  background: var(--token);
+  color: var(--token-ink);
+  border-radius: 4px;
+  padding: 1px 0;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--token-ink) 22%, transparent);
+}
+.out .tag { color: var(--syn-filter); }
+.out .future { opacity: 0.22; }
+.out .gen { box-shadow: inset 0 -2px 0 var(--good); }
+.out .ws-sp, .out .ws-tab { position: relative; }
+.out .ws-sp::before, .out .ws-tab::before {
+  position: absolute;
+  left: 0;
+  right: 0;
+  text-align: center;
+  color: var(--faint);
+  pointer-events: none;
+}
+.out .ws-sp::before { content: "·"; }
+.out .ws-tab::before { content: "→"; text-align: left; }
+.out .ws-nl::before { content: "↵"; color: var(--faint); pointer-events: none; }
+.out.no-ws .ws-sp::before, .out.no-ws .ws-tab::before, .out.no-ws .ws-nl::before { content: none; }
+.out.turns .t0 { background: var(--turn-0); }
+.out.turns .t1 { background: var(--turn-1); }
+.out.turns .t2 { background: var(--turn-2); }
+.out.turns .t3 { background: var(--turn-3); }
+.out.turns .t4 { background: var(--turn-4); }
+.out.turns .t5 { background: var(--turn-5); }
+
+/* ---- Prose (lessons, reference) ---------------------------------------- */
+.prose p { margin: 0 0 0.7em; }
+.prose h3 { margin: 1.1em 0 0.4em; font-size: 13px; font-weight: 650; }
+.prose ul, .prose ol { margin: 0 0 0.7em; padding-left: 1.3em; }
+.prose ul { list-style: disc; }
+.prose ol { list-style: decimal; }
+.prose li { margin-bottom: 0.25em; }
+.prose code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--sunken);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+.prose pre {
+  margin: 0 0 0.8em;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--sunken);
+  overflow-x: auto;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.prose pre code { padding: 0; background: none; }
+.prose a { color: var(--accent); text-decoration: underline; }
+.prose strong { font-weight: 650; }
+
+.diff-add { background: var(--good-soft); color: var(--good); }
+.diff-del { background: var(--accent-soft); color: var(--accent); text-decoration: line-through; }

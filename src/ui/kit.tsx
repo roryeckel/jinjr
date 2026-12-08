@@ -1,0 +1,315 @@
+/** Small shared interface pieces. */
+import { X } from "lucide-react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+
+export function cx(...parts: (string | false | null | undefined)[]): string {
+  return parts.filter(Boolean).join(" ");
+}
+
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: "default" | "primary" | "ghost";
+  size?: "sm" | "md";
+  active?: boolean;
+}
+
+export function Button({ variant = "default", size = "md", active, className, ...props }: ButtonProps) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className={cx(
+        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-colors disabled:opacity-45",
+        size === "sm" ? "h-6 px-2 text-[11.5px]" : "h-7.5 px-2.5 text-[12.5px]",
+        variant === "primary" && "bg-accent text-accent-ink hover:brightness-110",
+        variant === "default" && "border border-line bg-panel text-ink hover:bg-sunken",
+        variant === "ghost" && "text-muted hover:bg-sunken hover:text-ink",
+        active && "!bg-accent-soft !text-accent",
+        className,
+      )}
+    />
+  );
+}
+
+export function IconButton({ label, className, ...props }: ButtonProps & { label: string }) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-label={label}
+      title={label}
+      {...props}
+      className={cx("!w-6 !px-0", className)}
+    />
+  );
+}
+
+export interface TabItem<T extends string> {
+  id: T;
+  label: string;
+  badge?: ReactNode;
+}
+
+export function Tabs<T extends string>({
+  items,
+  value,
+  onChange,
+  className,
+}: {
+  items: TabItem<T>[];
+  value: T;
+  onChange(id: T): void;
+  className?: string;
+}) {
+  return (
+    <div role="tablist" className={cx("flex items-center gap-0.5 overflow-x-auto", className)}>
+      {items.map((item) => (
+        <button
+          key={item.id}
+          role="tab"
+          type="button"
+          aria-selected={item.id === value}
+          onClick={() => onChange(item.id)}
+          className={cx(
+            "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors",
+            item.id === value ? "bg-accent-soft text-accent" : "text-muted hover:bg-sunken hover:text-ink",
+          )}
+        >
+          {item.label}
+          {item.badge}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Badge({
+  tone = "neutral",
+  children,
+  title,
+}: {
+  tone?: "neutral" | "good" | "warn" | "info" | "accent";
+  children: ReactNode;
+  title?: string;
+}) {
+  const tones = {
+    neutral: "bg-sunken text-muted",
+    good: "bg-good-soft text-good",
+    warn: "bg-warn-soft text-warn",
+    info: "bg-info-soft text-info",
+    accent: "bg-accent-soft text-accent",
+  };
+  return (
+    <span
+      title={title}
+      className={cx("inline-flex items-center rounded-full px-1.5 py-px text-[10.5px] font-semibold", tones[tone])}
+    >
+      {children}
+    </span>
+  );
+}
+
+export function Toggle({
+  checked,
+  onChange,
+  label,
+  title,
+}: {
+  checked: boolean;
+  onChange(value: boolean): void;
+  label: ReactNode;
+  title?: string;
+}) {
+  return (
+    <label title={title} className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] text-muted select-none">
+      <span
+        className={cx(
+          "relative h-4 w-7 rounded-full transition-colors",
+          checked ? "bg-accent" : "bg-line",
+        )}
+      >
+        <input
+          type="checkbox"
+          className="peer sr-only"
+          checked={checked}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        <span
+          className={cx(
+            "absolute top-0.5 left-0.5 h-3 w-3 rounded-full bg-white shadow transition-transform",
+            checked && "translate-x-3",
+          )}
+        />
+      </span>
+      {label}
+    </label>
+  );
+}
+
+/** A titled region of the workspace. */
+export function Pane({
+  title,
+  actions,
+  children,
+  className,
+}: {
+  title: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={cx("flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-panel", className)}>
+      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-line px-2.5">
+        <h2 className="flex min-w-0 items-center gap-2 text-[11px] font-semibold tracking-wider text-muted uppercase">
+          {title}
+        </h2>
+        <div className="ml-auto flex min-w-0 items-center gap-1.5 overflow-x-auto">{actions}</div>
+      </header>
+      <div className="min-h-0 flex-1">{children}</div>
+    </section>
+  );
+}
+
+export function Dialog({
+  title,
+  onClose,
+  children,
+  wide,
+}: {
+  title: string;
+  onClose(): void;
+  children: ReactNode;
+  wide?: boolean;
+}) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-[8vh]"
+      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className={cx("w-full rounded-xl border border-line bg-panel shadow-2xl", wide ? "max-w-4xl" : "max-w-xl")}
+      >
+        <header className="flex items-center border-b border-line px-4 py-3">
+          <h2 className="text-[14px] font-semibold">{title}</h2>
+          <IconButton label="Close" className="ml-auto" onClick={onClose}>
+            <X size={15} />
+          </IconButton>
+        </header>
+        <div className="p-4">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+/** A button that opens a small menu below it. */
+export function Menu({
+  label,
+  children,
+  align = "left",
+}: {
+  label: ReactNode;
+  children: (close: () => void) => ReactNode;
+  align?: "left" | "right";
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: MouseEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <Button aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        {label}
+      </Button>
+      {open && (
+        <div
+          role="menu"
+          className={cx(
+            "absolute z-40 mt-1 min-w-56 rounded-lg border border-line bg-panel p-1 shadow-xl",
+            align === "right" ? "right-0" : "left-0",
+          )}
+        >
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function MenuItem({
+  onClick,
+  children,
+  hint,
+}: {
+  onClick(): void;
+  children: ReactNode;
+  hint?: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onClick}
+      className="flex w-full flex-col rounded-md px-2.5 py-1.5 text-left hover:bg-sunken"
+    >
+      <span className="text-[12.5px] font-medium">{children}</span>
+      {hint && <span className="text-[11px] text-muted">{hint}</span>}
+    </button>
+  );
+}
+
+export const inputClass =
+  "h-7.5 w-full rounded-md border border-line bg-panel px-2 text-[12.5px] text-ink placeholder:text-faint focus:border-accent focus:outline-none";
+
+export const textareaClass =
+  "w-full resize-y rounded-md border border-line bg-panel px-2 py-1.5 font-mono text-[12px] leading-relaxed text-ink placeholder:text-faint focus:border-accent focus:outline-none";
+
+/** Shown in panels that have nothing to display yet. */
+export function Empty({ children }: { children: ReactNode }) {
+  return <div className="p-4 text-[12.5px] text-muted">{children}</div>;
+}
+
+export function download(fileName: string, text: string, type = "text/plain") {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Plain text in which `backticks` mark inline code. */
+export function Rich({ text }: { text: string }) {
+  return (
+    <>
+      {text.split("`").map((part, i) => (i % 2 ? <code key={i} className="inline-code">{part}</code> : part))}
+    </>
+  );
+}
