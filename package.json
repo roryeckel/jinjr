@@ -16,7 +16,8 @@
     "vendor:pyodide": "node scripts/vendor-pyodide.mjs",
     "corpus": "tsx scripts/fetch-corpus.ts",
     "predev": "node scripts/vendor-pyodide.mjs",
-    "prebuild": "node scripts/vendor-pyodide.mjs"
+    "prebuild": "node scripts/vendor-pyodide.mjs",
+    "parity": "tsx scripts/parity-cases.ts | python3 scripts/parity_transformers.py"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -51,5 +52,9 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
     "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
   }
 }

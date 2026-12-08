@@ -19,7 +19,7 @@ import jinja2.utils
 from jinja2.ext import Extension
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
-# Matches transformers main as of this date.
+# Last checked against transformers 5.27.0 (scripts/parity_transformers.py) on this date.
 TRANSFORMERS_PARITY_DATE = "2026-12-08"
 
 # Names a message's reasoning is passed under. The first is the one chat templates read.
