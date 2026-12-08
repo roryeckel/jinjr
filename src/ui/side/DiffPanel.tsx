@@ -67,17 +67,21 @@ export function DiffPanel() {
   const pythonReady = useStore((s) => s.engineStatus.jinja2.state === "ready");
   const [mode, setMode] = useState<Mode>("engines");
   const [other, setOther] = useState<string>("");
-  const [otherResult, setOtherResult] = useState<RenderResult>();
+  /** The other template's render, kept with the template it belongs to. */
+  const [otherRender, setOtherRender] = useState<{ template: string; result: RenderResult }>();
   const siblings = ws.siblings.filter((t) => t.template !== ws.template);
   const reference = results.jinja2 ?? results.hf;
   const otherTemplate = siblings.find((t) => t.name === other) ?? siblings[0];
+  // A render of the variant chosen before is not shown under the new one's name.
+  const otherResult = otherRender && otherRender.template === otherTemplate?.template ? otherRender.result : undefined;
 
   useEffect(() => {
     if (mode !== "template" || !otherTemplate) return;
     let cancelled = false;
     const engines = getEngines();
     const engine = pythonReady ? engines.jinja2 : engines.hf;
-    void engine.render(otherTemplate.template, buildContext(ws)).then((r) => !cancelled && setOtherResult(r));
+    const template = otherTemplate.template;
+    void engine.render(template, buildContext(ws)).then((result) => !cancelled && setOtherRender({ template, result }));
     return () => {
       cancelled = true;
     };

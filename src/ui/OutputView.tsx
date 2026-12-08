@@ -4,6 +4,7 @@
  */
 import { Copy } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { unseenCaptures } from "../core/coverage";
 import type { Span } from "../core/decode";
 import type { StmtSeg } from "../core/lexer";
 import { findTokens, type TokenMatch } from "../core/tokens";
@@ -204,8 +205,10 @@ function EngineSwitch() {
 /** One line saying where the output under the pointer came from. */
 function Provenance({ trace }: { trace: Trace | null }) {
   const focus = useStore((s) => s.hover ?? s.pinned);
-  const lexed = useStore((s) => s.analysis.lexed);
+  const analysis = useStore((s) => s.analysis);
+  const lexed = analysis.lexed;
   const stepping = useStore((s) => s.step !== null);
+  const unseen = useMemo(() => (trace ? unseenCaptures(analysis, trace) : null), [analysis, trace]);
   if (!trace) return null;
   if (!focus || stepping) {
     return <span className="text-faint">Point at the output or the template to see how they connect.</span>;
@@ -228,7 +231,9 @@ function Provenance({ trace }: { trace: Trace | null }) {
       <code className="truncate font-mono text-[11.5px] text-ink">{code.length > 90 ? `${code.slice(0, 90)}…` : code}</code>
       {loops?.length ? <span className="shrink-0 text-muted">{loops.join(", ")}</span> : null}
       {!span && seg.kind !== "stmt" && (
-        <span className="shrink-0 text-muted">{hits ? `ran ${hits}×` : "did not run"}</span>
+        <span className="shrink-0 text-muted">
+          {hits ? `ran ${hits}×` : unseen?.has(seg.index) ? "captured, never reached the prompt" : "did not run"}
+        </span>
       )}
     </span>
   );

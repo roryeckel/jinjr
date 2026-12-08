@@ -60,20 +60,26 @@ interface State extends Settings {
   /** Active lesson, and the workspace to return to when leaving it. */
   lessonId: string | null;
   lessonBackup: Workspace | null;
+  /** The saved template the workspace was opened from or last saved as: the one Save updates. */
+  savedId: string | null;
 
   patchWs(patch: Partial<Workspace>): void;
   /**
    * Loads a different workspace. Unless it is a lesson's own workspace, this
    * also ends the active lesson: what was loaded is now the user's work, to be
    * saved like any other and not swapped for the pre-lesson backup later.
+   *
+   * `savedId` names the saved template the workspace is a copy of, if any.
+   * A lesson leaves it alone: it still belongs to the workspace put back afterwards.
    */
-  replaceWs(ws: Workspace, options?: { lesson?: boolean }): void;
+  replaceWs(ws: Workspace, options?: { lesson?: boolean; savedId?: string | null }): void;
   set(patch: Partial<State>): void;
   setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void;
   notify(message: string): void;
 }
 
 const WS_KEY = "jinjr:workspace";
+const SAVED_ID_KEY = "jinjr:savedId";
 const SETTINGS_KEY = "jinjr:settings";
 
 const DEFAULT_SETTINGS: Settings = {
@@ -94,20 +100,23 @@ function readJson<T>(key: string): T | null {
   }
 }
 
-function initialWorkspace(): Workspace {
+function initialWorkspace(): { ws: Workspace; savedId: string | null } {
   const shared = decodeShare<SharedWorkspace>(location.hash);
   if (shared) {
     history.replaceState(null, "", location.pathname + location.search);
-    return fromShared(shared);
+    return { ws: fromShared(shared), savedId: null };
   }
   const stored = readJson<SharedWorkspace>(WS_KEY);
-  return stored ? fromShared(stored) : defaultWorkspace();
+  const savedId = readJson<unknown>(SAVED_ID_KEY);
+  return stored
+    ? { ws: fromShared(stored), savedId: typeof savedId === "string" ? savedId : null }
+    : { ws: defaultWorkspace(), savedId: null };
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
 export const useStore = create<State>((set, get) => {
-  const ws = initialWorkspace();
+  const { ws, savedId } = initialWorkspace();
   return {
     ...DEFAULT_SETTINGS,
     ...(readJson<Partial<Settings>>(SETTINGS_KEY) ?? {}),
@@ -131,6 +140,7 @@ export const useStore = create<State>((set, get) => {
     toast: null,
     lessonId: null,
     lessonBackup: null,
+    savedId,
 
     patchWs: (patch) => {
       const next = { ...get().ws, ...patch };
@@ -152,7 +162,7 @@ export const useStore = create<State>((set, get) => {
         prefix: null,
         lintRange: null,
         tokenCount: null,
-        ...(options?.lesson ? {} : { lessonId: null, lessonBackup: null }),
+        ...(options?.lesson ? {} : { lessonId: null, lessonBackup: null, savedId: options?.savedId ?? null }),
       }),
     set: (patch) => set(patch),
     setSetting: (key, value) => {
@@ -174,11 +184,12 @@ export const useStore = create<State>((set, get) => {
 // Keep the working copy across reloads (lessons are temporary and are not saved).
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 useStore.subscribe((state, previous) => {
-  if (state.ws === previous.ws || state.lessonId) return;
+  if ((state.ws === previous.ws && state.savedId === previous.savedId) || state.lessonId) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try {
       localStorage.setItem(WS_KEY, JSON.stringify(toShared(state.ws)));
+      localStorage.setItem(SAVED_ID_KEY, JSON.stringify(state.savedId));
     } catch {
       // storage full or unavailable: the session still works
     }

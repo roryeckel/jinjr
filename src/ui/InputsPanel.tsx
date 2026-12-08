@@ -321,7 +321,7 @@ function VariablesTab() {
   return (
     <div className="space-y-2 p-2.5">
       <p className="text-[11.5px] text-muted">
-        Variables this template reads{exact ? "" : " (estimated until Python Jinja2 has loaded)"}, plus the ones you set. transformers passes special tokens such as bos_token automatically; other names are keyword arguments to apply_chat_template.
+        Variables this template reads{exact ? "" : " (estimated: Python Jinja2 has not parsed this template yet)"}, plus the ones you set. transformers passes special tokens such as bos_token automatically; other names are keyword arguments to apply_chat_template.
       </p>
       {names.map((name) => (
         <VariableRow key={name} name={name} used={variables.includes(name)} />

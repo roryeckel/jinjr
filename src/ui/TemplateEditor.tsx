@@ -18,11 +18,11 @@ import {
   WidgetType,
 } from "@codemirror/view";
 import { useEffect, useRef } from "react";
-import { deadSegments, segmentAt } from "../core/coverage";
+import { deadSegments, segmentAt, unseenCaptures } from "../core/coverage";
 import type { DocEntry } from "../core/explain/docs";
 import { classifyTag, docForDelimiter, docForToken, type TokenRole } from "../core/explain/explain";
 import { lex, normalizeNewlines, type Segment } from "../core/lexer";
-import type { Trace } from "../core/trace";
+import type { Analysis, Trace } from "../core/trace";
 import { currentTrace, useStore } from "../state/store";
 
 const ROLE_CLASS: Partial<Record<TokenRole, string>> = {
@@ -161,8 +161,11 @@ function rich(cls: string, text: string) {
   return node;
 }
 
-function runInfo(seg: Segment, trace: Trace | null): string | null {
+function runInfo(seg: Segment, trace: Trace | null, analysis: Analysis): string | null {
   if (!trace) return null;
+  if (unseenCaptures(analysis, trace).has(seg.index)) {
+    return "Captured into a variable that never reached the prompt, so this render does not show whether it ran.";
+  }
   if (seg.kind === "stmt" && seg.name === "for") {
     const n = trace.iterations.get(seg.index) ?? 0;
     return n ? `Ran ${n} iteration${n === 1 ? "" : "s"} in this render.` : "The loop body did not run in this render.";
@@ -205,7 +208,7 @@ const hoverDocs = hoverTooltip(
     const seg = segmentAt(segments, pos);
     if (!seg) return null;
     const trace = currentTrace(state);
-    const run = runInfo(seg, trace);
+    const run = runInfo(seg, trace, state.analysis);
     if (seg.kind === "text" || seg.kind === "comment") {
       if (seg.kind === "text" && run) {
         return { pos: seg.start, end: seg.end, above: true, create: () => ({ dom: tooltipDom(undefined, "Literal text", run) }) };
