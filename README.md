@@ -39,6 +39,11 @@ It is a static site. There is no server: templates render in your browser.
 - Save templates in the browser, export as `.jinja`, `chat_template.json`, a patched `tokenizer_config.json` or a Python snippet, and share a link that carries the template and inputs in the URL.
 - Eight guided lessons, from the messages loop to tool calls and the generation mask.
 
+**Layout**
+
+- Drag the dividers between panes to resize them; a double click puts a divider back, and the arrow keys move a focused one. The layout is kept in the browser.
+- On a phone or a narrow window the panes stack, each as tall as its content.
+
 ## How the trace works
 
 Neither engine reports which template code produced which output, so jinjr instruments the template source instead:
@@ -105,6 +110,8 @@ e2e/             Playwright tests.
 ### Hosting
 
 `dist/` is a plain static site with relative paths, so it runs from any folder on any static host. Every release also carries the built site as a zip.
+
+`public/llms.txt` is served next to the page as `llms.txt`. It tells AI assistants what jinjr is and how a share link is built, so they can help someone use it. Keep it in step with the README when features change.
 
 ## Releasing
 

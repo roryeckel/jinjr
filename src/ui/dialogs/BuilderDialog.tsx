@@ -62,7 +62,7 @@ export function BuilderDialog({ onClose }: { onClose(): void }) {
 
   return (
     <Dialog title="Build a template" onClose={onClose} wide>
-      <div className="grid gap-4 md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
         <div className="space-y-3">
           <Choice label="Prompt format" value={options.family} onChange={(v) => set("family", v)} options={FAMILIES.map((f) => ({ id: f.id, label: f.title, hint: f.description }))} />
           <p className="-mt-1.5 text-[11.5px] text-muted">{family.description}</p>
@@ -103,7 +103,7 @@ export function BuilderDialog({ onClose }: { onClose(): void }) {
         <div className="flex min-h-0 flex-col">
           <div className="mb-1 text-[11px] font-semibold tracking-wider text-muted uppercase">Template</div>
           <pre className="max-h-[52vh] min-h-48 flex-1 overflow-auto rounded-lg border border-line bg-sunken p-2.5 font-mono text-[11.5px] leading-relaxed">{template}</pre>
-          <div className="mt-3 flex items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <span className="text-[11.5px] text-muted">Replaces the template in the editor; your messages stay.</span>
             <Button variant="primary" className="ml-auto" onClick={use}>Use this template</Button>
           </div>

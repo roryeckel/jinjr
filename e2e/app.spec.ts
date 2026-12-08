@@ -199,6 +199,93 @@ test("a share link with the wrong shape opens with defaults instead of a blank p
   expect(errors).toEqual([]);
 });
 
+/** The pane with this title. */
+const pane = (page: Page, title: string) => page.locator("main section", { has: page.getByRole("heading", { name: title }) });
+const box = async (page: Page, title: string) => (await pane(page, title).boundingBox())!;
+
+test("dragging a divider resizes the panes, and the layout is kept", async ({ page }) => {
+  const start = await box(page, "Template");
+  const bar = page.getByRole("separator", { name: "Resize the left and right columns" });
+  const at = (await bar.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width / 2 + 200, at.y + 40, { steps: 5 });
+  await page.mouse.up();
+  expect((await box(page, "Template")).width).toBeCloseTo(start.width + 200, 0);
+  expect((await box(page, "Inputs")).width).toBeCloseTo(start.width + 200, 0);
+  expect((await box(page, "Output")).width).toBeCloseTo(start.width - 200, 0);
+
+  // Each column has its own divider between its two panes.
+  const rows = page.getByRole("separator", { name: "Resize the template and the inputs" });
+  const row = (await rows.boundingBox())!;
+  const output = await box(page, "Output");
+  await page.mouse.move(row.x + 50, row.y + row.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(row.x + 50, row.y + row.height / 2 - 100, { steps: 5 });
+  await page.mouse.up();
+  expect((await box(page, "Template")).height).toBeCloseTo(start.height - 100, 0);
+  expect((await box(page, "Output")).height).toBeCloseTo(output.height, 0);
+
+  await page.reload();
+  expect((await box(page, "Template")).width).toBeCloseTo(start.width + 200, 0);
+  expect((await box(page, "Template")).height).toBeCloseTo(start.height - 100, 0);
+
+  // The dividers also answer to the keyboard, and a double click puts one back.
+  await bar.focus();
+  await page.keyboard.press("ArrowLeft");
+  expect((await box(page, "Template")).width).toBeCloseTo(start.width + 184, 0);
+  await bar.dblclick();
+  expect((await box(page, "Template")).width).toBeCloseTo(start.width, 0);
+
+  // A pane cannot be dragged out of existence.
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(0, at.y, { steps: 5 });
+  await page.mouse.up();
+  expect((await box(page, "Template")).width).toBe(280);
+});
+
+test("opening the side panel keeps the editor, and its width can be dragged", async ({ page }) => {
+  // Mark the editor's element: if the layout rebuilt the editor, the mark (and the undo history) would be gone.
+  await page.locator(".cm-editor").first().evaluate((editor) => editor.setAttribute("data-same", "yes"));
+  await page.locator("header").getByRole("button", { name: "Library" }).click();
+  await expect(pane(page, "Library")).toBeVisible();
+  await expect(page.locator(".cm-editor[data-same]")).toHaveCount(1);
+  const start = await box(page, "Library");
+  const bar = page.getByRole("separator", { name: "Resize the side panel" });
+  const at = (await bar.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width / 2 + 120, at.y + 200, { steps: 5 });
+  await page.mouse.up();
+  expect((await box(page, "Library")).width).toBeCloseTo(start.width + 120, 0);
+});
+
+test("on a phone the panes stack in reading order and nothing runs off the side", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("separator")).toHaveCount(0);
+  const tops = await Promise.all(["Template", "Output", "Inputs", "Tools"].map(async (title) => (await box(page, title)).y));
+  expect([...tops].sort((a, b) => a - b)).toEqual(tops);
+
+  // The page scrolls down, never sideways, and every tab is on screen without scrolling a tab strip.
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+  expect(await fits()).toBe(true);
+  for (const tab of await page.getByRole("tab").all()) {
+    const at = (await tab.boundingBox())!;
+    expect(at.x).toBeGreaterThanOrEqual(0);
+    expect(at.x + at.width).toBeLessThanOrEqual(390);
+  }
+  // A pane is as tall as its content: the short starter template does not get most of the screen.
+  expect((await box(page, "Template")).height).toBeLessThan(400);
+
+  // Header buttons that show only an icon here still have names.
+  await page.locator("header").first().getByRole("button", { name: "Build" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(await fits()).toBe(true);
+  const dialog = (await page.getByRole("dialog").boundingBox())!;
+  expect(dialog.x + dialog.width).toBeLessThanOrEqual(390);
+});
+
 test("the builder writes a template that renders", async ({ page }) => {
   await page.locator("header").getByRole("button", { name: "Build" }).click();
   await page.getByRole("button", { name: "Header tokens" }).click();

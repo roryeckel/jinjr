@@ -61,7 +61,8 @@ export function Tabs<T extends string>({
   className?: string;
 }) {
   return (
-    <div role="tablist" className={cx("flex items-center gap-0.5 overflow-x-auto", className)}>
+    // In a narrow pane (see Pane) the tabs take a row of their own, and wrap if they still do not fit.
+    <div role="tablist" className={cx("flex flex-wrap items-center gap-0.5 @max-md:order-last @max-md:w-full", className)}>
       {items.map((item) => (
         <button
           key={item.id}
@@ -70,7 +71,7 @@ export function Tabs<T extends string>({
           aria-selected={item.id === value}
           onClick={() => onChange(item.id)}
           className={cx(
-            "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors",
+            "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors @max-md:px-1.5",
             item.id === value ? "bg-accent-soft text-accent" : "text-muted hover:bg-sunken hover:text-ink",
           )}
         >
@@ -158,14 +159,25 @@ export function Pane({
   className?: string;
 }) {
   return (
-    <section className={cx("flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-panel", className)}>
-      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-line px-2.5">
-        <h2 className="flex min-w-0 items-center gap-2 text-[11px] font-semibold tracking-wider text-muted uppercase">
+    // On narrow screens a pane is as tall as its content, up to most of the screen, and scrolls beyond that.
+    <section
+      className={cx(
+        "@container flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-panel max-lg:max-h-[80dvh]",
+        className,
+      )}
+    >
+      {/*
+        The controls wrap onto more rows when the pane is too narrow for one. In a
+        narrow pane each control is placed on its own (`contents`), so the title
+        shares its row with whatever fits and tabs go below.
+      */}
+      <header className="flex min-h-9 shrink-0 flex-wrap items-center justify-end gap-x-2 border-b border-line px-2.5 py-[3px]">
+        <h2 className="mr-auto flex h-7 min-w-0 items-center gap-2 text-[11px] font-semibold tracking-wider whitespace-nowrap text-muted uppercase">
           {title}
         </h2>
-        <div className="ml-auto flex min-w-0 items-center gap-1.5 overflow-x-auto">{actions}</div>
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-1.5 @max-md:contents">{actions}</div>
       </header>
-      <div className="min-h-0 flex-1">{children}</div>
+      <div className="min-h-0 flex-1 max-lg:overflow-auto">{children}</div>
     </section>
   );
 }
@@ -188,7 +200,7 @@ export function Dialog({
   }, [onClose]);
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-[8vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-[8vh] max-sm:p-2 max-sm:pt-3"
       onMouseDown={(event) => event.target === event.currentTarget && onClose()}
     >
       <div
@@ -243,7 +255,7 @@ export function Menu({
         <div
           role="menu"
           className={cx(
-            "absolute z-40 mt-1 min-w-56 rounded-lg border border-line bg-panel p-1 shadow-xl",
+            "absolute z-40 mt-1 max-w-[calc(100vw-1rem)] min-w-56 rounded-lg border border-line bg-panel p-1 shadow-xl",
             align === "right" ? "right-0" : "left-0",
           )}
         >
