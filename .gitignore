@@ -1,0 +1,8 @@
+node_modules
+dist
+public/pyodide
+tests/corpus/.cache
+test-results
+playwright-report
+*.local
+.DS_Store
