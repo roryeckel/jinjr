@@ -36,7 +36,8 @@ test("pointing at output highlights the template code that wrote it", async ({ p
 test("shows where a template fails", async ({ page }) => {
   await setTemplate(page, "{% for m in messages %}\n{{ m.role }\n{% endfor %}");
   await expect(page.getByRole("alert")).toContainText(/unexpected|expected/i, { timeout: 45_000 });
-  await expect(page.locator(".cm-content .j-error-line")).toHaveCount(1);
+  // @huggingface/jinja answers first and has no line numbers; the line is marked once Python Jinja2 has loaded.
+  await expect(page.locator(".cm-content .j-error-line")).toHaveCount(1, { timeout: 45_000 });
 });
 
 test("stops a template that never finishes", async ({ page }) => {
