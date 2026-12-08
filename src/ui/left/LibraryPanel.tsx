@@ -17,9 +17,10 @@ const rowClass = "block w-full rounded-md px-2 py-1.5 text-left hover:bg-sunken 
 
 /** Loads a Hub repo's template into the workspace; shared with the import dialog. */
 export async function loadRepo(repo: string, revision?: string): Promise<string | null> {
-  const state = useStore.getState();
   try {
-    const bundle = await importFromHub(repo, { token: state.hfToken || undefined, revision });
+    const bundle = await importFromHub(repo, { token: useStore.getState().hfToken || undefined, revision });
+    // Read the workspace after the download, so edits made while it ran are kept.
+    const state = useStore.getState();
     state.replaceWs(workspaceFromBundle(bundle, state.ws));
     state.notify(bundle.templates.length > 1 ? `Loaded ${repo}: ${bundle.templates.length} templates (pick one in the header)` : `Loaded ${repo}`);
     return null;

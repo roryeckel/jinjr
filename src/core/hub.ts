@@ -201,13 +201,18 @@ async function hubFetch(url: string, opts: HubOptions): Promise<Response> {
 const resolveUrl = (repo: string, revision: string, file: string) =>
   `${HUB}/${repo}/resolve/${encodeURIComponent(revision)}/${file}`;
 
-/** Fetches a repo file as text; null when it does not exist or cannot be read. */
-async function fetchRepoFile(repo: string, file: string, opts: HubOptions): Promise<string | null> {
+/**
+ * Fetches a repo file as text; null when it does not exist or cannot be read.
+ * Refusals (gated or private repo) are also collected in `denied`, so the
+ * caller can tell "no such file" from "not allowed to look".
+ */
+async function fetchRepoFile(repo: string, file: string, opts: HubOptions, denied?: HubError[]): Promise<string | null> {
   try {
     return await (await hubFetch(resolveUrl(repo, opts.revision ?? "main", file), opts)).text();
   } catch (err) {
-    if (err instanceof HubError && err.status !== 429) return null;
-    throw err;
+    if (!(err instanceof HubError) || err.status === 429) throw err;
+    if (err.status === 401 || err.status === 403) denied?.push(err);
+    return null;
   }
 }
 
@@ -217,23 +222,22 @@ async function fetchRepoFile(repo: string, file: string, opts: HubOptions): Prom
  * read for details the API leaves out.
  */
 export async function importFromHub(repo: string, opts: HubOptions = {}): Promise<TemplateBundle> {
-  let bundle = emptyBundle();
-  let files: string[] = [];
-  if (!opts.revision) {
-    const url = `${HUB}/api/models/${repo}?expand[]=config&expand[]=gguf&expand[]=siblings`;
-    const info = await (await hubFetch(url, opts)).json();
-    // The API can also answer rate-limit errors with a 200.
-    if (info.error) throw new HubError(String(info.error), 429, Number(info.retryAfter) || undefined);
-    bundle = parseModelInfo(info);
-    files = Array.isArray(info.siblings) ? info.siblings.map((s: { rfilename: string }) => s.rfilename) : [];
-  }
+  // The same endpoint answers for a branch, tag or commit under /revision/.
+  const at = opts.revision ? `/revision/${encodeURIComponent(opts.revision)}` : "";
+  const url = `${HUB}/api/models/${repo}${at}?expand[]=config&expand[]=gguf&expand[]=siblings`;
+  const info = await (await hubFetch(url, opts)).json();
+  // The API can also answer rate-limit errors with a 200.
+  if (info.error) throw new HubError(String(info.error), 429, Number(info.retryAfter) || undefined);
+  const bundle = parseModelInfo(info);
+  const files: string[] = Array.isArray(info.siblings) ? info.siblings.map((s: { rfilename: string }) => s.rfilename) : [];
+  const denied: HubError[] = [];
   bundle.repo = repo;
   bundle.revision = opts.revision;
 
   // tokenizer_config.json has add_bos_token and the full list of special tokens.
   const knowsFiles = files.length > 0;
   if (!knowsFiles || files.includes("tokenizer_config.json")) {
-    const text = await fetchRepoFile(repo, "tokenizer_config.json", opts);
+    const text = await fetchRepoFile(repo, "tokenizer_config.json", opts, denied);
     if (text) {
       try {
         merge(bundle, parseTokenizerConfig(JSON.parse(text)));
@@ -247,25 +251,27 @@ export async function importFromHub(repo: string, opts: HubOptions = {}): Promis
 
   const jinjaFiles = emptyBundle();
   if (!knowsFiles || (files.includes("chat_template.jinja") && !bundle.templates.some((t) => t.origin === "chat_template.jinja"))) {
-    const text = await fetchRepoFile(repo, "chat_template.jinja", opts);
+    const text = await fetchRepoFile(repo, "chat_template.jinja", opts, denied);
     if (text !== null) jinjaFiles.templates.push({ name: "default", template: normalizeNewlines(text), origin: "chat_template.jinja" });
   }
   for (const file of files.filter((f) => /^additional_chat_templates\/[^/]+\.jinja$/.test(f))) {
     const name = file.slice("additional_chat_templates/".length, -".jinja".length);
     if (bundle.templates.some((t) => t.name === name && t.origin.startsWith("additional_chat_templates"))) continue;
-    const text = await fetchRepoFile(repo, file, opts);
+    const text = await fetchRepoFile(repo, file, opts, denied);
     if (text !== null) jinjaFiles.templates.push({ name, template: normalizeNewlines(text), origin: file });
   }
   merge(bundle, jinjaFiles, true);
 
   if (!bundle.templates.length && (!knowsFiles || files.includes("chat_template.json"))) {
-    const text = await fetchRepoFile(repo, "chat_template.json", opts);
+    const text = await fetchRepoFile(repo, "chat_template.json", opts, denied);
     if (text) merge(bundle, parseTemplateFile("chat_template.json", text));
   }
   if (!knowsFiles) bundle.hasTokenizerJson = (await fetchRepoFile(repo, "tokenizer.json", { ...opts, fetch: headOnly(opts.fetch) })) !== null;
 
   sortTemplates(bundle);
   if (!bundle.templates.length) {
+    // "No template" is only a fair conclusion when every file could be read.
+    if (denied.length) throw denied[0];
     throw new HubError(`${repo} has no chat template. Base (non-chat) models often don't ship one.`);
   }
   return bundle;
@@ -290,21 +296,35 @@ export async function searchModels(query: string, opts: HubOptions = {}): Promis
   return hits.map((m) => ({ id: m.id, downloads: m.downloads ?? 0, likes: m.likes ?? 0, gated: Boolean(m.gated) }));
 }
 
-/** A pasted template is often a JSON string literal (`"{{ bos_token }}{% for …\n"`); unescape those. */
-export function maybeUnescape(text: string): string {
+/** Decodes a whole JSON string literal (`"{{ bos_token }}{% for …\n"`); null when the text is not one. */
+function unquote(text: string): string | null {
   const trimmed = text.trim();
-  if (trimmed.length > 1 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    try {
-      const value = JSON.parse(trimmed);
-      if (typeof value === "string") return normalizeNewlines(value);
-    } catch {
-      // not a JSON string; fall through
-    }
+  if (trimmed.length < 2 || !trimmed.startsWith('"') || !trimmed.endsWith('"')) return null;
+  try {
+    const value = JSON.parse(trimmed);
+    return typeof value === "string" ? normalizeNewlines(value) : null;
+  } catch {
+    return null;
   }
-  // No real newline but escaped ones: almost certainly copied out of a JSON file without the quotes.
-  if (!trimmed.includes("\n") && /\\n|\\"/.test(trimmed) && /\{[{%]/.test(trimmed)) {
+}
+
+/**
+ * A pasted template is often still JSON-escaped: either the whole string
+ * literal with its quotes, or the inside of one copied out of a config file.
+ *
+ * The second case is a guess, so it is only made when the text cannot be a
+ * template as it stands: in escaped JSON every double quote has a backslash,
+ * while a real template that writes `\"` inside a string needs plain quotes
+ * around that string.
+ */
+export function maybeUnescape(text: string): string {
+  const unquoted = unquote(text);
+  if (unquoted !== null) return unquoted;
+  const trimmed = text.trim();
+  const escapedOnly = !/(?<!\\)"/.test(trimmed);
+  if (escapedOnly && !trimmed.includes("\n") && /\\n|\\"/.test(trimmed) && /\{[{%]/.test(trimmed)) {
     try {
-      const value = JSON.parse(`"${trimmed.replace(/(?<!\\)"/g, '\\"')}"`);
+      const value = JSON.parse(`"${trimmed}"`);
       if (typeof value === "string") return normalizeNewlines(value);
     } catch {
       // keep as typed
@@ -319,7 +339,8 @@ export function parseTemplateFile(fileName: string, text: string): TemplateBundl
   if (!/\.json$/i.test(base)) {
     const bundle = emptyBundle();
     const name = /^chat_template\./i.test(base) ? "default" : base.replace(/\.(jinja2?|j2|txt)$/i, "") || "default";
-    bundle.templates.push({ name, template: maybeUnescape(text), origin: base });
+    // A template file is the template itself; only a file that is one JSON string literal is decoded.
+    bundle.templates.push({ name, template: unquote(text) ?? normalizeNewlines(text), origin: base });
     return bundle;
   }
   let json: unknown;

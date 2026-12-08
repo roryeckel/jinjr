@@ -45,8 +45,8 @@ interface State extends Settings {
 
   /** Template range picked in the Lints or Explain tab. */
   lintRange: [number, number] | null;
-  /** Token count of the current output, once the Tokens tab has computed it. */
-  tokenCount: { repo: string; count: number } | null;
+  /** Token count the Tokens tab last computed, with the output it was computed for. */
+  tokenCount: { repo: string; count: number; output: string } | null;
 
   hover: Focus | null;
   pinned: Focus | null;
@@ -62,7 +62,12 @@ interface State extends Settings {
   lessonBackup: Workspace | null;
 
   patchWs(patch: Partial<Workspace>): void;
-  replaceWs(ws: Workspace): void;
+  /**
+   * Loads a different workspace. Unless it is a lesson's own workspace, this
+   * also ends the active lesson: what was loaded is now the user's work, to be
+   * saved like any other and not swapped for the pre-lesson backup later.
+   */
+  replaceWs(ws: Workspace, options?: { lesson?: boolean }): void;
   set(patch: Partial<State>): void;
   setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void;
   notify(message: string): void;
@@ -134,8 +139,21 @@ export const useStore = create<State>((set, get) => {
         ...(patch.template !== undefined ? { analysis: analyze(next.template), hover: null, pinned: null, step: null, lintRange: null } : {}),
       });
     },
-    replaceWs: (next) =>
-      set({ ws: next, analysis: analyze(next.template), results: {}, resultTemplate: {}, hover: null, pinned: null, step: null, prefix: null, lintRange: null, tokenCount: null }),
+    replaceWs: (next, options) =>
+      set({
+        ws: next,
+        analysis: analyze(next.template),
+        results: {},
+        resultTemplate: {},
+        hover: null,
+        pinned: null,
+        step: null,
+        flipped: null,
+        prefix: null,
+        lintRange: null,
+        tokenCount: null,
+        ...(options?.lesson ? {} : { lessonId: null, lessonBackup: null }),
+      }),
     set: (patch) => set(patch),
     setSetting: (key, value) => {
       set({ [key]: value } as Pick<State, typeof key>);

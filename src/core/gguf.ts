@@ -144,9 +144,21 @@ export async function importGgufFile(file: File): Promise<TemplateBundle> {
   return bundleFromGgufMetadata(await readGgufMetadata(file), file.name);
 }
 
+/** True for URLs on the Hugging Face Hub, the only place the user's Hub token may be sent. */
+export function isHubUrl(url: string): boolean {
+  try {
+    const { protocol, hostname } = new URL(url);
+    return protocol === "https:" && ["huggingface.co", "www.huggingface.co", "hf.co"].includes(hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 /** Reads the header of a remote GGUF file (only the first few megabytes are downloaded). */
 export async function importGgufUrl(url: string, token?: string): Promise<TemplateBundle> {
   const { gguf } = await import("@huggingface/gguf");
-  const { metadata } = await gguf(url, token ? { additionalFetchHeaders: { Authorization: `Bearer ${token}` } } : undefined);
+  // A .gguf URL can point anywhere; the token goes to the Hub and nowhere else.
+  const headers = token && isHubUrl(url) ? { Authorization: `Bearer ${token}` } : undefined;
+  const { metadata } = await gguf(url, headers ? { additionalFetchHeaders: headers } : undefined);
   return bundleFromGgufMetadata(metadata as Record<string, unknown>, url.split("/").pop() ?? "GGUF");
 }

@@ -170,7 +170,16 @@ export function runLints(input: LintInputs): Lint[] {
 
   // --- Engine parity -----------------------------------------------------
   const { jinja2, hf } = results;
-  if (jinja2 && hf) {
+  if (workspace.continueFinal) {
+    // Only the Python engine cuts the prompt off, so the two outputs are not comparable.
+    lints.push({
+      id: "engines-not-compared",
+      severity: "info",
+      title: "The engines are not compared while continue_final_message is on",
+      detail:
+        "continue_final_message is applied by transformers after the template has rendered, and only the Python engine here does the same. The JavaScript engine shows the prompt without the cut.",
+    });
+  } else if (jinja2 && hf) {
     if (jinja2.ok && hf.ok) {
       if (jinja2.output === hf.output) {
         lints.push({

@@ -46,7 +46,7 @@ Neither engine reports which template code produced which output, so jinjr instr
 1. A lexer that follows Jinja2's rules splits the template into text, `{{ }}`, `{% %}` and `{# #}` segments.
 2. jinjr applies Jinja2's whitespace control (`trim_blocks`, `lstrip_blocks`, `-` and `+`) itself, so each text segment is known exactly as it will be emitted.
 3. It writes a second template in which every segment is wrapped in private-use marker characters, and renders both.
-4. The markers in the second output give the trace. As a guard, that output with the markers removed must equal the clean render character for character. If it does not, jinjr retries with less instrumentation and, failing that, shows the output without a trace rather than a wrong one.
+4. The markers in the second output give the trace. As a guard, that output with the markers removed must equal the clean render character for character. If it does not, jinjr retries with less instrumentation and, failing that, shows the output without a trace rather than a wrong one. Templates that capture their own output (`{% set x %}…{% endset %}`, macros) get one more check: the trace must take the same branches and loop iterations as a render whose captures hold no markers, because a marker can make an empty capture look non-empty.
 
 Because this works on the template text, it is the same for both engines.
 

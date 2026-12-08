@@ -44,6 +44,15 @@ test("stops a template that never finishes", async ({ page }) => {
   await pythonReady(page);
   await setTemplate(page, "{% for a in range(100000) %}{% for b in range(100000) %}{% set x = a * b %}{% endfor %}{% endfor %}");
   await expect(page.getByRole("alert")).toContainText("Stopped after", { timeout: 30_000 });
+
+  // Each engine is restarted once. The restarted engines must not be handed the same render again.
+  await page.waitForTimeout(1_000);
+  let restarts = 0;
+  page.on("worker", () => restarts++);
+  await page.waitForTimeout(10_000);
+  expect(restarts).toBe(0);
+  await expect(page.getByRole("alert")).toContainText("Stopped after");
+
   await setTemplate(page, "{{ messages | length }} messages");
   await expect(output(page)).toContainText("4 messages", { timeout: 45_000 });
 });
@@ -99,6 +108,26 @@ test("a lesson is solved when the output matches its target", async ({ page }) =
   await expect(page.getByText("Your task")).toBeVisible();
   await setTemplate(page, "{% for message in messages %}\n{{ message.role }}: {{ message.content }}\n{% endfor %}");
   await expect(page.getByText("Solved.")).toBeVisible({ timeout: 45_000 });
+});
+
+test("a template imported during a lesson replaces the lesson and is kept", async ({ page }) => {
+  await page.locator("header").getByRole("button", { name: "Learn" }).click();
+  await page.getByText("The messages loop").click();
+  await expect(page.getByText("Your task")).toBeVisible();
+  await expect(page.locator("header").getByText("lesson", { exact: true })).toBeVisible();
+
+  await page.locator("header").getByRole("button", { name: "Import" }).click();
+  await page.getByRole("tab", { name: "Paste" }).click();
+  await page.getByLabel("Template text").fill("{% for m in messages %}[{{ m.role }}]{% endfor %} imported");
+  await page.getByRole("button", { name: "Use this template" }).click();
+  await expect(output(page)).toContainText("imported");
+  await expect(page.locator("header").getByText("lesson", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Your task")).toHaveCount(0);
+
+  // It is saved like any other work, so it is still there after a reload.
+  await page.waitForTimeout(800);
+  await page.reload();
+  await expect(output(page)).toContainText("imported");
 });
 
 test("the builder writes a template that renders", async ({ page }) => {
