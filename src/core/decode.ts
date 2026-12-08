@@ -178,7 +178,8 @@ export function decode(marked: string, structure: Structure): Decoded {
     plainFrom = i;
   }
   flush(marked.length);
-  if (stack.length) throw new MalformedTraceError("unclosed span");
+  // Output cut short on purpose (continue_final_message) leaves spans open; they end where the output ends.
+  for (const id of stack) spans[id].end = length;
 
   return { clean: pieces.join(""), spans, events, branchHits, iterations, segHits, generation };
 }
