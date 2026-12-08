@@ -86,7 +86,7 @@ export function DiffPanel() {
   const modes: { id: Mode; label: string; hint: string }[] = [
     { id: "engines", label: "Python vs JS", hint: "The same template and inputs in both engines." },
     { id: "generation", label: "Generation prompt", hint: "What add_generation_prompt adds or changes." },
-    { id: "prefix", label: "Across turns", hint: "The prompt at an earlier turn against the full conversation." },
+    { id: "prefix", label: "Across turns", hint: "What the model saw and wrote at an earlier turn against the full conversation." },
     ...(siblings.length ? [{ id: "template" as const, label: "Other template", hint: "Another template from the same model." }] : []),
   ];
   const broken = prefix?.checks.find((c) => !c.stable) ?? prefix?.checks[prefix.checks.length - 1];
@@ -135,13 +135,15 @@ export function DiffPanel() {
           (broken ? (
             <>
               <p className="border-b border-line px-3 py-1.5 text-[12px] text-muted">
-                Prompt that produced message {broken.turn + 1}, compared with the start of the full conversation.{" "}
+                {broken.kind === "reply"
+                  ? `The conversation right after message ${broken.turn + 1} was written, compared with the start of the full conversation.`
+                  : `Prompt that produced message ${broken.turn + 1}, compared with the start of the full conversation.`}{" "}
                 {broken.stable ? "It is an exact prefix, so caches stay valid." : `They part ways at character ${broken.divergesAt}.`}
               </p>
               <Verdict
                 before={{ ok: true, output: broken.prompt }}
                 after={{ ok: true, output: broken.later.slice(0, Math.max(broken.prompt.length, broken.divergesAt + 200)) }}
-                labels={["earlier prompt only", "later prompt only"]}
+                labels={["earlier render only", "later prompt only"]}
               />
             </>
           ) : (

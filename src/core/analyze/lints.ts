@@ -202,23 +202,33 @@ export function runLints(input: LintInputs): Lint[] {
 
   // --- Prefix stability ---------------------------------------------------
   if (input.prefix?.checks.length) {
-    const broken = input.prefix.checks.filter((c) => !c.stable);
-    if (broken.length) {
-      const first = broken[0];
+    const prompts = input.prefix.checks.filter((c) => c.kind === "prompt");
+    const brokenPrompt = prompts.find((c) => !c.stable);
+    const brokenReply = input.prefix.checks.find((c) => c.kind === "reply" && !c.stable);
+    if (brokenPrompt) {
       lints.push({
         id: "prefix-unstable",
         severity: "warn",
         title: "Earlier prompts are not a prefix of later ones",
         detail:
-          `The prompt that produced message ${first.turn + 1} is rewritten once the conversation continues; the text first changes at character ${first.divergesAt} ("${excerpt(first.later, first.divergesAt, 24)}"). ` +
-          "From that point on, a KV cache or provider prompt cache cannot be reused, so every turn re-processes the rest of the history. Typical causes: reasoning dropped from earlier turns, or a generation prompt that differs from the real assistant header.",
+          `The prompt that produced message ${brokenPrompt.turn + 1} is rewritten once the conversation continues; the text first changes at character ${brokenPrompt.divergesAt} ("${excerpt(brokenPrompt.later, brokenPrompt.divergesAt, 24)}"). ` +
+          "From that point on, a KV cache or provider prompt cache cannot be reused, so every turn re-processes the rest of the history. Typical causes: a system prompt that depends on later messages, or a generation prompt that differs from the real assistant header.",
+      });
+    } else if (brokenReply) {
+      lints.push({
+        id: "history-rewritten",
+        severity: "info",
+        title: "Assistant turns are rewritten once they are history",
+        detail:
+          `Message ${brokenReply.turn + 1} renders one way while it is the newest message and another way after the conversation continues; the text first changes at character ${brokenReply.divergesAt} ("${excerpt(brokenReply.prompt, brokenReply.divergesAt, 24)}"). ` +
+          "Templates often do this on purpose, most commonly to drop the reasoning of earlier turns. The cost: the cache built while the model wrote that reply cannot be reused, so the turn is processed again from that point. See Diff → Across turns.",
       });
     } else {
       lints.push({
         id: "prefix-stable",
         severity: "good",
         title: "Prompts are prefix-stable",
-        detail: `For ${input.prefix.checks.length === 1 ? "the assistant turn" : `all ${input.prefix.checks.length} assistant turns`} in this conversation, the prompt the model saw stays an exact prefix of later prompts, so caches can be reused.`,
+        detail: `For ${prompts.length === 1 ? "the assistant turn" : `all ${prompts.length} assistant turns`} in this conversation, what the model saw and wrote stays an exact prefix of later prompts, so caches can be reused.`,
       });
     }
   }
