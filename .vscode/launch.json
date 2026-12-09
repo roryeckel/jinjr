@@ -1,0 +1,28 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "jinjr: dev server",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "pnpm dev --strictPort",
+      "cwd": "${workspaceFolder}",
+      "serverReadyAction": {
+        // Vite colours the port number, so match the label and give the URL here.
+        "pattern": "Local:",
+        "uriFormat": "http://localhost:5173",
+        "action": "openExternally"
+      }
+    },
+    {
+      "name": "jinjr: current test file",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/node_modules/vitest/vitest.mjs",
+      "args": ["run", "${relativeFile}"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    }
+  ]
+}
