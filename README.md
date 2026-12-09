@@ -68,16 +68,22 @@ The corpus is downloaded on demand (`pnpm corpus`) and is not part of this repos
 
 - Templates and conversations stay in your browser. Saved templates live in IndexedDB, settings in local storage.
 - A share link contains the template and inputs, compressed into the part of the URL after `#`, which browsers do not send to servers.
-- Importing a model or loading a tokenizer contacts `huggingface.co`. An optional Hugging Face token is sent only there.
-- Opening the Run tab fetches OpenRouter's public model list. Your key and the conversation are sent to `openrouter.ai` only when you press Send.
+- Importing a model or loading a tokenizer contacts `huggingface.co`. Importing a `.gguf` file by URL contacts the host in that URL and asks it for only the start of the file (a server that ignores the request sends all of it). An optional Hugging Face token is sent only to the Hugging Face Hub (`huggingface.co`, `www.huggingface.co`, `hf.co`).
+- Opening the Run tab fetches OpenRouter's public model list. Your key is sent to `openrouter.ai` only when you press Send, along with the conversation and its tools, or with the rendered prompt when you press Send raw prompt.
 
 ## Development
 
-Requires Node 22+, pnpm, and Python 3 with `jinja2` for the tests.
+Requires Node 22+ and pnpm. The tests also need Python (the version in `.python-version`) in a project venv at `.venv`. They use it, never the `python3` on your PATH, so they check against the same Jinja2 as the app's Pyodide.
 
 ```bash
 pnpm install
 ```
+
+```bash
+uv venv && uv pip install --python .venv -r requirements-test.txt
+```
+
+Without uv: `python -m venv .venv`, then `.venv/bin/pip install -r requirements-test.txt` (`.venv\Scripts\pip` on Windows). To use another interpreter, set `JINJR_PYTHON` to its path.
 
 ```bash
 pnpm dev
@@ -87,10 +93,10 @@ pnpm dev
 |---|---|
 | `pnpm dev` | Development server |
 | `pnpm build` | Type-check and build the static site into `dist/` |
-| `pnpm test` | Unit and differential tests (Vitest, needs `python3` with `jinja2`) |
+| `pnpm test` | Unit and differential tests (Vitest, needs the `.venv` above) |
 | `pnpm e2e` | Browser tests against the production build (Playwright) |
 | `pnpm corpus` | Download the model templates used by the corpus tests |
-| `pnpm parity` | Compare the Python engine with the installed `transformers` (needs `pip install transformers`) |
+| `pnpm parity` | Compare the Python engine with `transformers` installed in the `.venv` (`uv pip install --python .venv transformers`) |
 | `node scripts/set-version.mjs` | Bump or check the version in `package.json` (used by the release workflows) |
 
 The first `dev` or `build` copies the Pyodide runtime into `public/pyodide`, so the built site is self-contained and needs no CDN.
@@ -132,4 +138,4 @@ One-time repository setup:
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for third-party code.
+Apache License 2.0. See [LICENSE](LICENSE), and [NOTICE](NOTICE) for the copyright notice and third-party code. The built site carries them as `LICENSE.txt` and `NOTICE.txt`, with `THIRD_PARTY_LICENSES.txt`, which the build generates for every bundled package and the Pyodide runtime.

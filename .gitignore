@@ -6,5 +6,6 @@ test-results
 playwright-report
 *.local
 .DS_Store
+.venv
 __pycache__/
 *.pyc

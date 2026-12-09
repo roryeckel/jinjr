@@ -2,7 +2,10 @@
  * Copies the Pyodide runtime into public/pyodide so the app is self-contained:
  * the core files come from the `pyodide` npm package, and the two wheels it
  * needs (jinja2, markupsafe) are downloaded once from the matching jsDelivr
- * release and checked against the hashes in pyodide-lock.json.
+ * release and checked against the hashes in pyodide-lock.json. The licences of
+ * the runtime (Pyodide, CPython, Emscripten), which the npm package does not
+ * carry, are downloaded once from each project's tag for the matching version;
+ * scripts/licences.ts puts them in the site's THIRD_PARTY_LICENSES.txt.
  */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -35,4 +38,19 @@ for (const name of ["jinja2", "markupsafe"]) {
   await writeFile(target, data);
   console.log(`downloaded ${fileName}`);
 }
+const emscripten = lock.info.platform.replace(/^emscripten_/, "").replaceAll("_", ".");
+const licences = {
+  [`LICENSE-pyodide-${version}.txt`]: `https://raw.githubusercontent.com/pyodide/pyodide/${version}/LICENSE`,
+  [`LICENSE-cpython-${lock.info.python}.txt`]: `https://raw.githubusercontent.com/python/cpython/v${lock.info.python}/LICENSE`,
+  [`LICENSE-emscripten-${emscripten}.txt`]: `https://raw.githubusercontent.com/emscripten-core/emscripten/${emscripten}/LICENSE`,
+};
+for (const [fileName, url] of Object.entries(licences)) {
+  const target = join(outDir, fileName);
+  if (existsSync(target)) continue;
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Could not download ${url}: HTTP ${response.status}`);
+  await writeFile(target, await response.text());
+  console.log(`downloaded ${fileName}`);
+}
+
 console.log(`Pyodide ${version} ready in public/pyodide`);

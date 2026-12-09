@@ -2,7 +2,7 @@
 
 > jinjr is a browser playground for the Jinja2 chat templates of language models: the small programs, stored in a model's tokenizer_config.json or chat_template.jinja, that turn messages, tools and options into the exact prompt string the model reads. It renders a template the way Hugging Face transformers does, shows which piece of template code wrote each character of the prompt, and checks the template for common mistakes.
 
-jinjr is a static site with no server of its own. Templates and conversations stay in the visitor's browser, with these exceptions, all started by the visitor: importing a model or loading a tokenizer contacts huggingface.co (an optional Hugging Face token is sent only there); importing a .gguf file by URL reads the start of that file from wherever the URL points; opening the Run tab fetches OpenRouter's public list of models; and pressing Send there sends the conversation and the visitor's own key to openrouter.ai.
+jinjr is a static site with no server of its own. Templates and conversations stay in the visitor's browser, with these exceptions, all started by the visitor: importing a model or loading a tokenizer contacts huggingface.co (an optional Hugging Face token is sent only to the Hugging Face Hub: huggingface.co, www.huggingface.co, hf.co); importing a .gguf file by URL asks wherever the URL points for the start of that file; opening the Run tab fetches OpenRouter's public list of models; and pressing Send there sends the conversation and its tools, or Send raw prompt the rendered prompt, with the visitor's own key to openrouter.ai.
 
 Facts that help when assisting someone who uses it:
 
@@ -29,4 +29,4 @@ A share link carries a whole workspace in the URL fragment, so a link can open j
 ## Documentation
 
 - [README](https://github.com/roryeckel/jinjr/blob/main/README.md): what jinjr does, how the trace works, how closely it matches transformers, and its privacy model.
-- [Source code](https://github.com/roryeckel/jinjr): MIT licence.
+- [Source code](https://github.com/roryeckel/jinjr): Apache 2.0 licence.

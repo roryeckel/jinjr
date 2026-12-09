@@ -34,9 +34,9 @@ jobs:
           cache: pnpm
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
-      # The unit tests compare against real Jinja2, the version Pyodide ships.
-      - run: pip install jinja2==3.1.6
+          python-version-file: .python-version
+      # The unit tests compare against real Jinja2 in the project's .venv, the version Pyodide ships.
+      - run: python -m venv .venv && .venv/bin/pip install -r requirements-test.txt
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test

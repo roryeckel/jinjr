@@ -20,8 +20,9 @@ jobs:
           cache: pnpm
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
-      - run: pip install transformers jinja2
+          python-version-file: .python-version
+      # `pnpm parity` and the corpus tests both run on the project's .venv.
+      - run: python -m venv .venv && .venv/bin/pip install -r requirements-test.txt transformers
       - run: pnpm install --frozen-lockfile
       - uses: actions/cache@v6
         with:
