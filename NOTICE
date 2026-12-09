@@ -1,5 +1,5 @@
 jinjr
-Copyright (c) 2026 jinjr contributors. Released under the MIT License (see LICENSE).
+Copyright 2026 jinjr contributors. Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 Third-party code
 ----------------
@@ -14,6 +14,11 @@ against the library by `pnpm parity`.
 
 The app ships Pyodide (MPL-2.0) and Jinja2 and MarkupSafe (BSD-3-Clause)
 unmodified, downloaded at build time by scripts/vendor-pyodide.mjs.
+
+The built site also bundles npm packages under their own licences. The build
+lists every one of them, with its licence text, in THIRD_PARTY_LICENSES.txt
+next to the site's index.html, followed by the licences of and source links for
+the Pyodide runtime (scripts/licences.ts).
 
 Chat templates of third-party models are never part of this repository. They
 are fetched from the Hugging Face Hub at the user's request and stay under

@@ -1,0 +1,4 @@
+# The unit tests check jinjr against real Jinja2 in CPython (tests/helpers/engines.ts).
+# Keep these equal to what the app's Pyodide ships (public/pyodide/pyodide-lock.json).
+jinja2==3.1.6
+markupsafe==3.0.3
