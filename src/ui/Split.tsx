@@ -5,7 +5,7 @@
  * On narrow screens the regions are stacked by the page instead, each as tall
  * as its content, so the bar and the split disappear (`display: contents`).
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { cx } from "./kit";
 
 /** Width of the bar, which is also the gap between panes. */
@@ -130,8 +130,10 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
       document.body.style.userSelect = userSelect;
     };
   }, [dragging, x]);
-  // Screen readers are told where the bar is, not where it was asked to be.
-  useEffect(() => {
+  // Screen readers are told where the bar is, not where it was asked to be. Measured once
+  // before the first paint too: the observer reports a frame later, and until then the bar
+  // would announce made-up limits of 0 and 100.
+  useLayoutEffect(() => {
     if (!open || !root.current || !firstRegion.current) return;
     const measure = () => {
       const total = room();
@@ -139,6 +141,7 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
       // Nothing to report while the regions are stacked and the bar is hidden.
       setShown(total > 0 ? { now: percent(extent(firstRegion.current)), least: percent(minFirst), most: percent(total - minSecond) } : null);
     };
+    measure();
     const observer = new ResizeObserver(measure);
     observer.observe(root.current);
     observer.observe(firstRegion.current);
