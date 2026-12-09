@@ -1,0 +1,91 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "timezone": "America/Chicago",
+  "schedule": ["* 6-11 * * 1"],
+  "automerge": false,
+  "extends": [":dependencyDashboard"],
+  "branchPrefix": "renovate/",
+  "gitIgnoredAuthors": ["16675082+roryeckel@users.noreply.github.com"],
+  "rangeStrategy": "bump",
+  "minimumReleaseAge": "3 days",
+  "enabledManagers": ["npm", "github-actions", "pip_requirements", "pyenv"],
+  "ignorePaths": ["**/node_modules/**", "**/dist/**", "public/pyodide/**", "tests/corpus/.cache/**"],
+  "packageRules": [
+    {
+      "description": "Pyodide decides which Python and Jinja2 the app runs, so it gets its own PR",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["pyodide"],
+      "groupName": "Pyodide",
+      "prBodyNotes": [
+        "A Pyodide update can change the Python and Jinja2 the app runs. Set `requirements-test.txt` to the `jinja2` and `markupsafe` versions in `node_modules/pyodide/pyodide-lock.json`, and `.python-version` to its Python, then rerun `pnpm test` and `pnpm e2e`."
+      ]
+    },
+    {
+      "description": "The test Jinja2 and MarkupSafe follow what Pyodide ships, by hand",
+      "matchManagers": ["pip_requirements"],
+      "matchFileNames": ["requirements-test.txt"],
+      "enabled": false
+    },
+    {
+      "description": "The test Python follows Pyodide's Python, by hand",
+      "matchManagers": ["pyenv"],
+      "enabled": false
+    },
+    {
+      "description": "@huggingface/jinja is one of the two engines jinjr compares, so it gets its own PR",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["@huggingface/jinja"],
+      "groupName": "@huggingface/jinja"
+    },
+    {
+      "description": "One reviewed PR for non-major npm dependencies",
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "matchPackageNames": ["!pyodide", "!@huggingface/jinja"],
+      "groupName": "npm dependencies (non-major)"
+    },
+    {
+      "description": "GitHub Actions and pnpm share a weekly PR",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "groupName": "CI and tooling (non-major)"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["packageManager"],
+      "matchUpdateTypes": ["minor", "patch", "pin"],
+      "groupName": "CI and tooling (non-major)"
+    },
+    {
+      "description": "Majors need a decision, not an opened PR",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true,
+      "groupName": null
+    },
+    {
+      "description": "The supported Node floor is a manual compatibility decision",
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["engines"],
+      "matchPackageNames": ["node"],
+      "enabled": false
+    },
+    {
+      "description": "CI runs on the Node floor in engines, so it moves with it by hand",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["uses-with"],
+      "matchDepNames": ["node"],
+      "enabled": false
+    }
+  ],
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["* 6-11 1 * *"]
+  },
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "schedule": ["at any time"],
+    "dependencyDashboardApproval": false,
+    "automerge": false,
+    "groupName": null
+  }
+}
