@@ -1,0 +1,5 @@
+# Since pnpm 11 an install fails on a dependency build script that is not
+# listed here. esbuild's postinstall only checks its platform binary, which
+# pnpm already picked from esbuild's optional dependencies, so skip it.
+allowBuilds:
+  esbuild: false
