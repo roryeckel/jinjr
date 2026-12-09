@@ -267,6 +267,24 @@ test("dragging a divider resizes the panes, and the layout is kept", async ({ pa
   expect(await savedLayout(page)).not.toHaveProperty("columns-bottom");
 });
 
+test("a divider announces its real limits from the moment it appears", async ({ page }) => {
+  // Record the limits as the divider is first put in the page, before any frame passes.
+  await page.addInitScript(() => {
+    const first: string[] = [];
+    Object.assign(window, { firstLimits: first });
+    new MutationObserver(() => {
+      const bar = document.querySelector('[aria-label="Resize the template and the output"]');
+      if (bar && !first.length) first.push(`${bar.getAttribute("aria-valuemin")}-${bar.getAttribute("aria-valuemax")}`);
+    }).observe(document, { subtree: true, childList: true, attributes: true });
+  });
+  await page.reload();
+  const columns = page.getByRole("separator", { name: "Resize the template and the output" });
+  await expect(columns).toBeVisible();
+  const settled = `${await columns.getAttribute("aria-valuemin")}-${await columns.getAttribute("aria-valuemax")}`;
+  expect(settled).not.toBe("0-100");
+  expect(await page.evaluate(() => (window as unknown as { firstLimits: string[] }).firstLimits[0])).toBe(settled);
+});
+
 test("the side panel opens beside the editor without rebuilding it, and its width can be dragged", async ({ page }) => {
   // Mark the editor's element: if the layout rebuilt the editor, the mark (and the undo history) would be gone.
   await page.locator(".cm-editor").first().evaluate((editor) => editor.setAttribute("data-same", "yes"));
