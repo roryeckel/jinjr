@@ -2,7 +2,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { readFileSync } from "node:fs";
 import { defineConfig } from "vitest/config";
-import { licences } from "./scripts/licences";
+import { licences } from "./scripts/licences.ts";
 
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
 // LICENSE.txt, NOTICE.txt and THIRD_PARTY_LICENSES.txt in dist/; see scripts/licences.ts.
