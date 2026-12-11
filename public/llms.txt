@@ -12,7 +12,7 @@ Facts that help when assisting someone who uses it:
 - Matrix runs ten kinds of conversation (system prompt, tool calls, reasoning, images and so on) through both engines and shows which work, fail or silently drop content.
 - Lints flag a doubled BOS token, an ignored `add_generation_prompt`, history rewriting that breaks prompt caching, and constructs transformers.js cannot run.
 - Templates are imported from the Hugging Face Hub by model id, from a file (`.jinja`, `tokenizer_config.json`, `.gguf`) or by pasting, and exported as `.jinja`, `chat_template.json`, a patched `tokenizer_config.json` or a Python snippet.
-- The header buttons Library, Learn and Reference open saved templates and starter formats, eight guided lessons, and a searchable reference of Jinja2 tags, filters and tests.
+- The header buttons Library, Learn and Reference open saved templates, starter formats and the templates of 28 real models in one folder per family (downloaded from the Hub when clicked), eight guided lessons, and a searchable reference of Jinja2 tags, filters and tests.
 
 ## Opening jinjr with a template
 
