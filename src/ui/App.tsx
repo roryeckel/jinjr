@@ -149,9 +149,9 @@ function Header() {
             if (!next) return;
             const { ws, templateSwitch } = useStore.getState();
             const fit = inputsForTemplate(next.name, ws, templateSwitch, source?.templateName);
-            useStore.setState({ templateSwitch: fit?.change ?? null });
-            patchWs({ template: next.template, source: { ...source, templateName: next.name, origin: next.origin }, ...fit?.patch });
-            if (fit) notify(fit.note);
+            useStore.setState({ templateSwitch: fit.change });
+            patchWs({ template: next.template, source: { ...source, templateName: next.name, origin: next.origin }, ...fit.patch });
+            if (fit.note) notify(fit.note);
           }}
         >
           {siblings.map((t) => <option key={t.name}>{t.name}</option>)}

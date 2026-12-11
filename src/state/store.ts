@@ -63,7 +63,7 @@ interface State extends Settings {
   lessonBackup: Workspace | null;
   /** The saved template the workspace was opened from or last saved as: the one Save updates. */
   savedId: string | null;
-  /** Inputs the last switch between a model's named templates set, to put back on switching away. */
+  /** The last switch between a model's named templates in the header, to undo on switching away. */
   templateSwitch: InputsChange | null;
 
   patchWs(patch: Partial<Workspace>): void;

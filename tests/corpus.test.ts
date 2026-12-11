@@ -120,7 +120,7 @@ describe.skipIf(corpus.length === 0)("real chat templates", () => {
       if (entry.templates.length < 2) continue;
       for (const { name, template } of entry.templates) {
         const ws = defaultWorkspace();
-        const context = { ...entry.specialTokens, ...buildContext({ ...ws, ...inputsForTemplate(name, ws)?.patch }) };
+        const context = { ...entry.specialTokens, ...buildContext({ ...ws, ...inputsForTemplate(name, ws).patch }) };
         for (const [engine, render] of [["jinja2", python.render], ["hf", hfEngine.render]] as const) {
           const result = await render(template, context);
           if (!result.ok) problems.push(`${entry.id}/${name} (${engine}): ${result.error}`);

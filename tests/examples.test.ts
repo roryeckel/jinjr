@@ -24,23 +24,28 @@ describe("examples", () => {
 describe("switching to a named template", () => {
   it("loads the matching example over an unedited one", () => {
     const ws = defaultWorkspace();
-    const fit = inputsForTemplate("rag", ws)!;
+    const fit = inputsForTemplate("rag", ws);
     expect(fit.patch).toEqual(scenarioPatch(scenario("documents"), ws.vars));
-    expect(inputsForTemplate("tool_use", ws)!.patch).toEqual(scenarioPatch(scenario("tools"), ws.vars));
+    expect(inputsForTemplate("tool_use", ws).patch).toEqual(scenarioPatch(scenario("tools"), ws.vars));
   });
 
   it("keeps a conversation the user wrote and passes only what is missing", () => {
     const ws = { ...defaultWorkspace(), messages: [{ role: "user", content: "mine" }] };
-    expect(inputsForTemplate("rag", ws)!.patch).toEqual({ documents: [SAMPLE_DOCUMENT] });
-    expect(inputsForTemplate("tool_use", ws)!.patch).toEqual({ tools: [WEATHER_TOOL] });
+    expect(inputsForTemplate("rag", ws).patch).toEqual({ documents: [SAMPLE_DOCUMENT] });
+    expect(inputsForTemplate("tool_use", ws).patch).toEqual({ tools: [WEATHER_TOOL] });
   });
 
   it("changes nothing when the input is already passed or the name is not special", () => {
     const ws = defaultWorkspace();
-    expect(inputsForTemplate("rag", { ...ws, documents: [] })).toBeNull();
-    expect(inputsForTemplate("tool_use", { ...ws, tools: [{ type: "function" }] })).toBeNull();
-    expect(inputsForTemplate("default", ws)).toBeNull();
-    expect(inputsForTemplate("vision", ws)).toBeNull();
+    const cases: [string, Workspace][] = [
+      ["rag", { ...ws, documents: [] }],
+      ["tool_use", { ...ws, tools: [{ type: "function" }] }],
+      ["default", ws],
+      ["vision", ws],
+    ];
+    for (const [name, inputs] of cases) {
+      expect(inputsForTemplate(name, inputs)).toMatchObject({ patch: {}, note: null });
+    }
   });
 });
 
@@ -51,9 +56,9 @@ function switchTo(names: string[], start: Workspace = defaultWorkspace(), from =
   const notes: (string | null)[] = [];
   for (const name of names) {
     const fit = inputsForTemplate(name, ws, last, from);
-    ws = { ...ws, ...fit?.patch };
-    last = fit?.change ?? null;
-    notes.push(fit?.note ?? null);
+    ws = { ...ws, ...fit.patch };
+    last = fit.change;
+    notes.push(fit.note);
     from = name;
   }
   return { ws, notes };
@@ -92,19 +97,26 @@ describe("switching back from a named template", () => {
   it("leaves examples the user picked and tools the user wrote", () => {
     const ws = defaultWorkspace();
     const toolCall = { ...ws, ...scenarioPatch(scenario("tool_call"), ws.vars) };
-    expect(inputsForTemplate("default", toolCall, null, "tool_use")).toBeNull();
+    expect(inputsForTemplate("default", toolCall, null, "tool_use").note).toBeNull();
     const own = { ...ws, tools: [{ type: "function", function: { name: "mine" } }] };
-    expect(inputsForTemplate("default", own, null, "tool_use")).toBeNull();
+    expect(inputsForTemplate("default", own, null, "tool_use").note).toBeNull();
   });
 
   it("keeps the inputs once the user has edited them", () => {
     const ws = defaultWorkspace();
-    const fit = inputsForTemplate("tool_use", ws)!;
+    const fit = inputsForTemplate("tool_use", ws, null, "default");
     const edited = { ...ws, ...fit.patch, messages: [{ role: "user", content: "mine" }] };
-    // The messages stay; the sample tool, still untouched, goes with tool_use.
-    expect(inputsForTemplate("default", edited, fit.change, "tool_use")!.patch).toEqual({ tools: null });
-    const ownTool = { ...edited, tools: [{ type: "function", function: { name: "mine" } }] };
-    expect(inputsForTemplate("default", ownTool, fit.change, "tool_use")).toBeNull();
+    expect(inputsForTemplate("default", edited, fit.change, "tool_use")).toMatchObject({ patch: {}, note: null });
+  });
+
+  it("keeps inputs the user set before switching to a template that needed nothing", () => {
+    const ws = defaultWorkspace();
+    const toolsExample = { ...ws, ...scenarioPatch(scenario("tools"), ws.vars) };
+    expect(switchTo(["tool_use", "default"], toolsExample).ws).toEqual(toolsExample);
+    const passTools = { ...ws, messages: [{ role: "user", content: "mine" }], tools: [WEATHER_TOOL] };
+    expect(switchTo(["tool_use", "default"], passTools)).toEqual({ ws: passTools, notes: [null, null] });
+    const documentsExample = { ...ws, ...scenarioPatch(scenario("documents"), ws.vars) };
+    expect(switchTo(["rag", "default"], documentsExample).ws).toEqual(documentsExample);
   });
 });
 

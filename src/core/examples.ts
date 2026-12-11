@@ -37,8 +37,13 @@ const NEEDS: Record<string, { field: "documents" | "tools"; scenario: string; sa
   tool_use: { field: "tools", scenario: "tools", sample: WEATHER_TOOL, what: "a sample tool" },
 };
 
-/** Inputs a template switch set, and what they replaced, so switching away can put them back. */
+/**
+ * A switch in the header: the template switched to, the inputs it set (none
+ * when the template needed nothing) and what they replaced, so switching away
+ * can put them back.
+ */
 export interface InputsChange {
+  to: string;
   applied: Partial<Inputs>;
   previous: Partial<Inputs>;
 }
@@ -62,9 +67,9 @@ function fitFor(name: string, ws: Inputs): { patch: Partial<Inputs>; note: strin
 /**
  * Takes away what switching to `from` would have added, when the user has not
  * changed it: its own example becomes the starting conversation again, and its
- * sample input leaves a conversation the user wrote. This covers inputs that
- * came with the template some other way: the Library picks tool_use by itself
- * when tools are passed. Other examples, and tools the user wrote, stay.
+ * sample input leaves a conversation the user wrote. Used only when the user did
+ * not arrive at `from` through the header, as when the Library picks tool_use by
+ * itself because tools are passed. Other examples, and tools the user wrote, stay.
  */
 function leave(from: string, ws: Inputs): { patch: Partial<Inputs>; note: string } | null {
   const need = NEEDS[from];
@@ -82,12 +87,13 @@ function leave(from: string, ws: Inputs): { patch: Partial<Inputs>; note: string
 
 /**
  * The input change for switching from the template named `from` to the one
- * named `name`, or null when nothing changes.
+ * named `name`. `note` is null when the inputs stay as they are.
  *
- * 1. The inputs an earlier switch set (`last`) are put back as they were, if the
- *    user has not touched them since: default → tool_use → default ends where it started.
- * 2. What `from` would have added and is still untouched is taken away.
- * 3. If `name` reads documents or tools and none are passed, an unedited example
+ * 1. If the user came to `from` through the header (`last`), what that switch set
+ *    is put back as it was, unless the user has changed it since:
+ *    default → tool_use → default ends where it started.
+ *    Otherwise, what `from` would have added and is still untouched is taken away.
+ * 2. If `name` reads documents or tools and none are passed, an unedited example
  *    is swapped for the matching one, and a conversation the user wrote gets
  *    only the missing input.
  *
@@ -98,18 +104,18 @@ export function inputsForTemplate(
   ws: Inputs,
   last: InputsChange | null = null,
   from?: string,
-): { patch: Partial<Inputs>; note: string; change: InputsChange | null } | null {
-  const intact = last !== null && Object.entries(last.applied).every(([key, value]) => same(ws[key as keyof Inputs], value));
+): { patch: Partial<Inputs>; note: string | null; change: InputsChange } {
+  const viaHeader = last !== null && last.to === from;
+  const intact = viaHeader && Object.entries(last.applied).every(([key, value]) => same(ws[key as keyof Inputs], value));
   const restore = intact ? last.previous : {};
   const restored = { ...ws, ...restore };
-  const left = from && from !== name ? leave(from, restored) : null;
+  const left = from && from !== name && !viaHeader ? leave(from, restored) : null;
   const base = { ...restored, ...left?.patch };
   const fit = fitFor(name, base);
-  const patch = { ...restore, ...left?.patch, ...fit?.patch };
-  if (!fit && !left && !intact) return null;
+  const restoring = Object.keys(restore).length > 0;
   return {
-    patch,
-    note: fit?.note ?? left?.note ?? "Put back the inputs from before the last template switch",
-    change: fit ? { applied: fit.patch, previous: pick(base, Object.keys(fit.patch)) } : null,
+    patch: { ...restore, ...left?.patch, ...fit?.patch },
+    note: fit?.note ?? left?.note ?? (restoring ? "Put back the inputs from before the last template switch" : null),
+    change: { to: name, applied: fit?.patch ?? {}, previous: pick(base, Object.keys(fit?.patch ?? {})) },
   };
 }
