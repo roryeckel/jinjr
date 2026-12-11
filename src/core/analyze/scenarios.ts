@@ -37,12 +37,14 @@ export const WEATHER_TOOL = {
       type: "object",
       properties: {
         city: { type: "string", description: "City name" },
-        unit: { type: "string", enum: ["celsius", "fahrenheit"] },
+        unit: { type: "string", enum: ["celsius", "fahrenheit"], description: "Temperature unit" },
       },
       required: ["city"],
     },
   },
 };
+
+export const SAMPLE_DOCUMENT = { doc_id: 1, title: "Lisbon forecast", text: "Clear skies all week in Lisbon." };
 
 const user = (content: unknown) => ({ role: "user", content });
 const assistant = (content: string, extra: object = {}) => ({ role: "assistant", content, ...extra });
@@ -152,7 +154,7 @@ export const SCENARIOS: Scenario[] = [
     description: "Documents are passed for retrieval-augmented generation.",
     context: {
       messages: [user(USER_1)],
-      documents: [{ title: "Lisbon forecast", text: "Clear skies all week in Lisbon." }],
+      documents: [SAMPLE_DOCUMENT],
       add_generation_prompt: true,
     },
     probes: [{ label: "document text", text: "Clear skies all week" }],

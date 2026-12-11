@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { PrefixReport } from "../core/analyze/prefix";
+import { inputsForTemplate, parseInputsChange, sameConversation, type InputsChange } from "../core/examples";
 import { decodeShare } from "../core/share";
 import { analyze, type Analysis, type TracedRender } from "../core/trace";
 import { defaultWorkspace, fromShared, toShared, type SharedWorkspace, type Workspace } from "../core/workspace";
@@ -62,6 +63,13 @@ interface State extends Settings {
   lessonBackup: Workspace | null;
   /** The saved template the workspace was opened from or last saved as: the one Save updates. */
   savedId: string | null;
+  /**
+   * The last switch between a model's named templates in the header, to undo on
+   * switching away. Kept across reloads, model loads and lessons; any other change
+   * to the conversation clears it, so it never undoes inputs the user set. It is
+   * used only while the selected template has the name it switched to.
+   */
+  templateSwitch: InputsChange | null;
 
   patchWs(patch: Partial<Workspace>): void;
   /**
@@ -73,6 +81,8 @@ interface State extends Settings {
    * A lesson leaves it alone: it still belongs to the workspace put back afterwards.
    */
   replaceWs(ws: Workspace, options?: { lesson?: boolean; savedId?: string | null }): void;
+  /** Switches to another of the model's named templates, fitting the inputs to it (see `inputsForTemplate`). */
+  switchTemplate(name: string): void;
   set(patch: Partial<State>): void;
   setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void;
   notify(message: string): void;
@@ -80,6 +90,7 @@ interface State extends Settings {
 
 const WS_KEY = "jinjr:workspace";
 const SAVED_ID_KEY = "jinjr:savedId";
+const SWITCH_KEY = "jinjr:templateSwitch";
 const SETTINGS_KEY = "jinjr:settings";
 
 const DEFAULT_SETTINGS: Settings = {
@@ -91,6 +102,10 @@ const DEFAULT_SETTINGS: Settings = {
   openRouterKey: "",
 };
 
+/** By value: the JSON tab writes new arrays even when only a variable was edited. */
+const conversationChanged = (a: Workspace, b: Workspace) =>
+  (a.messages !== b.messages || a.tools !== b.tools || a.documents !== b.documents) && !sameConversation(a, b);
+
 function readJson<T>(key: string): T | null {
   try {
     const raw = localStorage.getItem(key);
@@ -100,23 +115,24 @@ function readJson<T>(key: string): T | null {
   }
 }
 
-function initialWorkspace(): { ws: Workspace; savedId: string | null } {
+function initialWorkspace(): { ws: Workspace; savedId: string | null; templateSwitch: InputsChange | null } {
   const shared = decodeShare<SharedWorkspace>(location.hash);
   if (shared) {
     history.replaceState(null, "", location.pathname + location.search);
-    return { ws: fromShared(shared), savedId: null };
+    return { ws: fromShared(shared), savedId: null, templateSwitch: null };
   }
   const stored = readJson<SharedWorkspace>(WS_KEY);
   const savedId = readJson<unknown>(SAVED_ID_KEY);
+  const templateSwitch = parseInputsChange(readJson<unknown>(SWITCH_KEY));
   return stored
-    ? { ws: fromShared(stored), savedId: typeof savedId === "string" ? savedId : null }
-    : { ws: defaultWorkspace(), savedId: null };
+    ? { ws: fromShared(stored), savedId: typeof savedId === "string" ? savedId : null, templateSwitch }
+    : { ws: defaultWorkspace(), savedId: null, templateSwitch: null };
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
 export const useStore = create<State>((set, get) => {
-  const { ws, savedId } = initialWorkspace();
+  const { ws, savedId, templateSwitch } = initialWorkspace();
   return {
     ...DEFAULT_SETTINGS,
     ...(readJson<Partial<Settings>>(SETTINGS_KEY) ?? {}),
@@ -140,18 +156,27 @@ export const useStore = create<State>((set, get) => {
     toast: null,
     lessonId: null,
     lessonBackup: null,
+    templateSwitch,
     savedId,
 
     patchWs: (patch) => {
-      const next = { ...get().ws, ...patch };
+      const { ws, lessonId } = get();
+      const next = { ...ws, ...patch };
       set({
         ws: next,
+        // Any other change to the conversation makes it the user's: a switch must not undo it later.
+        ...(!lessonId && conversationChanged(ws, next) ? { templateSwitch: null } : {}),
         ...(patch.template !== undefined ? { analysis: analyze(next.template), hover: null, pinned: null, step: null, lintRange: null } : {}),
       });
     },
     replaceWs: (next, options) =>
-      set({
+      set((state) => ({
         ws: next,
+        // Loading a model keeps the conversation; a lesson sets the user's aside and gives it back.
+        // Anything else loaded during a lesson keeps the lesson's conversation, which no switch set.
+        ...(options?.lesson || next === state.lessonBackup || (!state.lessonId && !conversationChanged(state.ws, next))
+          ? {}
+          : { templateSwitch: null }),
         analysis: analyze(next.template),
         results: {},
         resultTemplate: {},
@@ -163,7 +188,17 @@ export const useStore = create<State>((set, get) => {
         lintRange: null,
         tokenCount: null,
         ...(options?.lesson ? {} : { lessonId: null, lessonBackup: null, savedId: options?.savedId ?? null }),
-      }),
+      })),
+    switchTemplate: (name) => {
+      const { ws, templateSwitch, patchWs, notify } = get();
+      const next = ws.siblings.find((t) => t.name === name);
+      if (!next) return;
+      const fit = inputsForTemplate(name, ws, templateSwitch, ws.source?.templateName);
+      patchWs({ template: next.template, source: { ...ws.source, templateName: name, origin: next.origin }, ...fit.patch });
+      // After the patch, which clears the record when it changes the conversation.
+      set({ templateSwitch: fit.change });
+      if (fit.note) notify(fit.note);
+    },
     set: (patch) => set(patch),
     setSetting: (key, value) => {
       set({ [key]: value } as Pick<State, typeof key>);
@@ -184,12 +219,14 @@ export const useStore = create<State>((set, get) => {
 // Keep the working copy across reloads (lessons are temporary and are not saved).
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 useStore.subscribe((state, previous) => {
-  if ((state.ws === previous.ws && state.savedId === previous.savedId) || state.lessonId) return;
+  const changed = state.ws !== previous.ws || state.savedId !== previous.savedId || state.templateSwitch !== previous.templateSwitch;
+  if (!changed || state.lessonId) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try {
       localStorage.setItem(WS_KEY, JSON.stringify(toShared(state.ws)));
       localStorage.setItem(SAVED_ID_KEY, JSON.stringify(state.savedId));
+      localStorage.setItem(SWITCH_KEY, JSON.stringify(state.templateSwitch));
     } catch {
       // storage full or unavailable: the session still works
     }

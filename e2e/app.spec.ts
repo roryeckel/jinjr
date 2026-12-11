@@ -83,6 +83,59 @@ test("imports a template from the Hugging Face Hub", async ({ page }) => {
   await expect(page.getByLabel("Template name")).toHaveValue("acme/tiny-chat");
 });
 
+test("switching to a model's rag template brings documents to read, switching back takes them away, and a picked example stays", async ({ page }) => {
+  const loop = "{% for m in messages %}<{{ m.role }}>{{ m.content }}{% endfor %}";
+  await page.route("https://huggingface.co/api/models/acme/rag-chat**", (route) =>
+    route.fulfill({
+      json: {
+        id: "acme/rag-chat",
+        sha: "abc123",
+        config: {
+          tokenizer_config: {
+            chat_template: [
+              { name: "default", template: loop },
+              { name: "rag", template: `{% for d in documents %}[doc: {{ d.text }}]{% endfor %}${loop}` },
+            ],
+          },
+        },
+        siblings: [{ rfilename: "tokenizer_config.json" }],
+      },
+    }),
+  );
+  await page.route("https://huggingface.co/acme/rag-chat/resolve/**", (route) => route.fulfill({ status: 404, body: "Not Found" }));
+  await page.locator("header").getByRole("button", { name: "Import" }).click();
+  await page.getByLabel("Model id or URL").fill("acme/rag-chat");
+  await page.getByLabel("Model id or URL").press("Enter");
+  await expect(output(page)).toContainText("<user>Why is the sky blue?");
+
+  // The conversation is still the starting sample, so the matching example replaces it.
+  await page.getByLabel("Template variant").selectOption("rag");
+  await expect(page.getByText("Loaded the Documents (RAG) example for the rag template")).toBeVisible();
+  await expect(output(page)).toContainText("[doc: Clear skies all week in Lisbon.]<user>What's the weather in Lisbon?");
+  await pythonReady(page);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  // Untouched since, so switching back puts the starting sample back.
+  await page.getByLabel("Template variant").selectOption("default");
+  await expect(page.getByText("Restored the inputs from before you switched to rag")).toBeVisible();
+  await expect(output(page)).toContainText("<user>Why is the sky blue?");
+  await expect(output(page)).not.toContainText("Lisbon");
+
+  // An example the user picks after a switch is theirs: switching away leaves it. Picking
+  // another example first matters: re-picking the one the switch loaded changes nothing.
+  await page.getByLabel("Template variant").selectOption("rag");
+  await expect(output(page)).toContainText("[doc: Clear skies all week in Lisbon.]");
+  for (const title of [/^System prompt/, /^Documents \(RAG\)/]) {
+    await page.getByRole("button", { name: "Examples" }).click();
+    await page.getByRole("menuitem", { name: title }).click();
+  }
+  await page.getByLabel("Template variant").selectOption("default");
+  // Wait for the default template's render: the rag one would pass the checks below too.
+  await expect(output(page)).not.toContainText("[doc:");
+  await expect(output(page)).toContainText("<user>What's the weather in Lisbon?");
+  await expect(output(page)).not.toContainText("Why is the sky blue?");
+});
+
 test("a share link restores the template and inputs", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await setTemplate(page, "{% for m in messages %}{{ m.role | upper }}: {{ m.content }}\n{% endfor %}");

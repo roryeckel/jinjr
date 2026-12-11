@@ -140,13 +140,10 @@ function Header() {
       {siblings.length > 1 && (
         <select
           aria-label="Template variant"
-          title="This model ships several templates. transformers uses tool_use when tools are passed, otherwise default."
+          title="This model ships several templates. transformers uses tool_use when tools are passed, otherwise default. Picking rag or tool_use adds a sample document or tool if none is passed, swapping an unedited example for the matching one; switching away puts the inputs back if the conversation has not changed since."
           className="h-7 rounded-md border border-line bg-panel px-1 text-[12px]"
           value={source?.templateName}
-          onChange={(event) => {
-            const next = siblings.find((t) => t.name === event.target.value);
-            if (next) patchWs({ template: next.template, source: { ...source, templateName: next.name, origin: next.origin } });
-          }}
+          onChange={(event) => useStore.getState().switchTemplate(event.target.value)}
         >
           {siblings.map((t) => <option key={t.name}>{t.name}</option>)}
         </select>

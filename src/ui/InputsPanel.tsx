@@ -1,8 +1,9 @@
 /** Everything the template receives: the conversation, tools, and variables. */
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { SCENARIOS, WEATHER_TOOL } from "../core/analyze/scenarios";
+import { SAMPLE_DOCUMENT, SCENARIOS, WEATHER_TOOL } from "../core/analyze/scenarios";
 import { ALWAYS_PASSED, KNOWN_VARIABLES, variableKind } from "../core/analyze/variables";
+import { scenarioPatch } from "../core/examples";
 import { buildContext, type Message } from "../core/workspace";
 import { useStore } from "../state/store";
 import { Badge, Button, cx, IconButton, inputClass, Menu, MenuItem, Pane, Tabs, textareaClass, Toggle } from "./kit";
@@ -246,7 +247,7 @@ function ToolsTab() {
         <div className="mb-1.5 flex items-center gap-2">
           <Toggle
             checked={documents !== null}
-            onChange={(on) => patchWs({ documents: on ? [{ title: "Lisbon forecast", text: "Clear skies all week in Lisbon." }] : null })}
+            onChange={(on) => patchWs({ documents: on ? [SAMPLE_DOCUMENT] : null })}
             label={<span className="font-semibold text-ink">Pass documents</span>}
           />
           <span className="text-[11.5px] text-muted">For retrieval-augmented templates.</span>
@@ -403,14 +404,7 @@ export function InputsPanel() {
                   key={scenario.id}
                   hint={scenario.description}
                   onClick={() => {
-                    const { messages, tools: t, documents, ...vars } = scenario.context;
-                    const kept = Object.fromEntries(Object.entries(useStore.getState().ws.vars).filter(([k]) => k !== "add_generation_prompt"));
-                    patchWs({
-                      messages: messages as Message[],
-                      tools: (t as unknown[] | undefined) ?? null,
-                      documents: (documents as unknown[] | undefined) ?? null,
-                      vars: { ...kept, ...vars },
-                    });
+                    patchWs(scenarioPatch(scenario, useStore.getState().ws.vars));
                     close();
                   }}
                 >

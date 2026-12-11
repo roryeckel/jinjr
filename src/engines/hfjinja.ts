@@ -1,4 +1,4 @@
-import { Template } from "@huggingface/jinja";
+import { Environment, Template } from "@huggingface/jinja";
 import type { RenderContext, RenderResult } from "./types";
 
 const cache = new Map<string, Template>();
@@ -12,6 +12,25 @@ function compile(template: string): Template {
   }
   return compiled;
 }
+
+/** The name of the error the template's own raise_exception() throws, to tell it apart from a failed render. */
+const RAISED = "TemplateRaised";
+
+// The library throws a plain Error from raise_exception, as it does for a failed
+// render, and refuses to let the context redefine it. Its globals are set with
+// Environment.set, so register a raise_exception that throws the same message
+// under its own name. Matching by name, not class, keeps this right if the
+// module is evaluated again (hot reload): the first copy's function is the one
+// registered, and every copy throws under the same name.
+const declare = Environment.prototype.set;
+Environment.prototype.set = function (name, value) {
+  if (name !== "raise_exception") return declare.call(this, name, value);
+  return declare.call(this, name, (message: string) => {
+    const error = new Error(message);
+    error.name = RAISED;
+    throw error;
+  });
+};
 
 /**
  * Renders with @huggingface/jinja the way transformers.js does: the context is
@@ -28,6 +47,6 @@ export function renderHfJinja(template: string, context: RenderContext): RenderR
     return { ok: true, output };
   } catch (err) {
     const error = err instanceof Error ? err : new Error(String(err));
-    return { ok: false, error: error.message, kind: error.name === "Error" ? "TemplateError" : error.name };
+    return { ok: false, error: error.message, kind: error.name === RAISED ? "TemplateError" : error.name };
   }
 }

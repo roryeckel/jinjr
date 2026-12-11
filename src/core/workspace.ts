@@ -121,7 +121,7 @@ export function toShared(ws: Workspace): SharedWorkspace {
   return { name, template, messages, tools, documents, vars, continueFinal, source, tokenizer };
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const list = (value: unknown): unknown[] | null => (Array.isArray(value) ? value : null);

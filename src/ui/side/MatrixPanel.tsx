@@ -2,7 +2,7 @@
 import { AlertTriangle, Check, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { judge, SCENARIOS, type Scenario, type ScenarioOutcome } from "../../core/analyze/scenarios";
-import type { Message } from "../../core/workspace";
+import { scenarioPatch } from "../../core/examples";
 import { getEngines } from "../../engines/pool";
 import { ENGINE_LABELS, type EngineId } from "../../engines/types";
 import { useStore } from "../../state/store";
@@ -62,15 +62,7 @@ export function MatrixPanel() {
     };
   }, [template, vars, pythonReady]);
 
-  const load = (scenario: Scenario) => {
-    const { messages, tools, documents, ...rest } = scenario.context;
-    patchWs({
-      messages: messages as Message[],
-      tools: (tools as unknown[] | undefined) ?? null,
-      documents: (documents as unknown[] | undefined) ?? null,
-      vars: { ...vars, ...rest },
-    });
-  };
+  const load = (scenario: Scenario) => patchWs(scenarioPatch(scenario, vars));
 
   return (
     <div className="h-full overflow-auto">
