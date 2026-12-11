@@ -37,7 +37,11 @@ export function isExampleInputs(ws: Conversation): boolean {
 
 const scenario = (id: string) => SCENARIOS.find((s) => s.id === id)!;
 
-/** What a named template reads that templates without it do not, by transformers' names for them. */
+/**
+ * What a named template reads that templates without it do not, by the names
+ * models give them: tool_use (which transformers picks when tools are passed)
+ * and rag (Command R+'s).
+ */
 const NEEDS: Record<string, { field: "documents" | "tools"; example: Scenario; sample: unknown; what: string }> = {
   rag: { field: "documents", example: scenario("documents"), sample: SAMPLE_DOCUMENT, what: "a sample document" },
   tool_use: { field: "tools", example: scenario("tools"), sample: WEATHER_TOOL, what: "a sample tool" },

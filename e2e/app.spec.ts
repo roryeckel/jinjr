@@ -83,7 +83,7 @@ test("imports a template from the Hugging Face Hub", async ({ page }) => {
   await expect(page.getByLabel("Template name")).toHaveValue("acme/tiny-chat");
 });
 
-test("switching to a model's rag template brings documents to read, and switching back takes them away", async ({ page }) => {
+test("switching to a model's rag template brings documents to read, switching back takes them away, and a picked example stays", async ({ page }) => {
   const loop = "{% for m in messages %}<{{ m.role }}>{{ m.content }}{% endfor %}";
   await page.route("https://huggingface.co/api/models/acme/rag-chat**", (route) =>
     route.fulfill({
@@ -120,7 +120,8 @@ test("switching to a model's rag template brings documents to read, and switchin
   await expect(output(page)).toContainText("<user>Why is the sky blue?");
   await expect(output(page)).not.toContainText("Lisbon");
 
-  // An example the user picks after a switch is theirs: switching away leaves it.
+  // An example the user picks after a switch is theirs: switching away leaves it. Picking
+  // another example first matters: re-picking the one the switch loaded changes nothing.
   await page.getByLabel("Template variant").selectOption("rag");
   await expect(output(page)).toContainText("[doc: Clear skies all week in Lisbon.]");
   for (const title of [/^System prompt/, /^Documents \(RAG\)/]) {

@@ -20,7 +20,8 @@ const RAISED = "TemplateRaised";
 // render, and refuses to let the context redefine it. Its globals are set with
 // Environment.set, so register a raise_exception that throws the same message
 // under its own name. Matching by name, not class, keeps this right if the
-// module is evaluated again (hot reload): the newest wrapper's function wins.
+// module is evaluated again (hot reload): the first copy's function is the one
+// registered, and every copy throws under the same name.
 const declare = Environment.prototype.set;
 Environment.prototype.set = function (name, value) {
   if (name !== "raise_exception") return declare.call(this, name, value);

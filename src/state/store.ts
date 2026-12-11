@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { PrefixReport } from "../core/analyze/prefix";
-import { parseInputsChange, type InputsChange } from "../core/examples";
+import { inputsForTemplate, parseInputsChange, type InputsChange } from "../core/examples";
 import { decodeShare } from "../core/share";
 import { analyze, type Analysis, type TracedRender } from "../core/trace";
 import { defaultWorkspace, fromShared, toShared, type SharedWorkspace, type Workspace } from "../core/workspace";
@@ -81,6 +81,8 @@ interface State extends Settings {
    * A lesson leaves it alone: it still belongs to the workspace put back afterwards.
    */
   replaceWs(ws: Workspace, options?: { lesson?: boolean; savedId?: string | null }): void;
+  /** Switches to another of the model's named templates, fitting the inputs to it (see `inputsForTemplate`). */
+  switchTemplate(name: string): void;
   set(patch: Partial<State>): void;
   setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void;
   notify(message: string): void;
@@ -100,8 +102,11 @@ const DEFAULT_SETTINGS: Settings = {
   openRouterKey: "",
 };
 
+/** By value: the JSON tab writes new arrays even when only a variable was edited. */
 const conversationChanged = (a: Workspace, b: Workspace) =>
-  a.messages !== b.messages || a.tools !== b.tools || a.documents !== b.documents;
+  (["messages", "tools", "documents"] as const).some(
+    (field) => a[field] !== b[field] && JSON.stringify(a[field]) !== JSON.stringify(b[field]),
+  );
 
 function readJson<T>(key: string): T | null {
   try {
@@ -169,8 +174,11 @@ export const useStore = create<State>((set, get) => {
     replaceWs: (next, options) =>
       set((state) => ({
         ws: next,
-        // Loading a model keeps the conversation; a lesson keeps the user's aside and gives it back.
-        ...(options?.lesson || next === state.lessonBackup || !conversationChanged(state.ws, next) ? {} : { templateSwitch: null }),
+        // Loading a model keeps the conversation; a lesson sets the user's aside and gives it back.
+        // Anything else loaded during a lesson keeps the lesson's conversation, which no switch set.
+        ...(options?.lesson || next === state.lessonBackup || (!state.lessonId && !conversationChanged(state.ws, next))
+          ? {}
+          : { templateSwitch: null }),
         analysis: analyze(next.template),
         results: {},
         resultTemplate: {},
@@ -183,6 +191,16 @@ export const useStore = create<State>((set, get) => {
         tokenCount: null,
         ...(options?.lesson ? {} : { lessonId: null, lessonBackup: null, savedId: options?.savedId ?? null }),
       })),
+    switchTemplate: (name) => {
+      const { ws, templateSwitch, patchWs, notify } = get();
+      const next = ws.siblings.find((t) => t.name === name);
+      if (!next) return;
+      const fit = inputsForTemplate(name, ws, templateSwitch, ws.source?.templateName);
+      patchWs({ template: next.template, source: { ...ws.source, templateName: name, origin: next.origin }, ...fit.patch });
+      // After the patch, which clears the record when it changes the conversation.
+      set({ templateSwitch: fit.change });
+      if (fit.note) notify(fit.note);
+    },
     set: (patch) => set(patch),
     setSetting: (key, value) => {
       set({ [key]: value } as Pick<State, typeof key>);

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ggufFileUrl } from "../src/core/gguf";
 import { decodeShare, encodeShare } from "../src/core/share";
-import { defaultWorkspace, fromShared, toShared } from "../src/core/workspace";
+import type { TemplateBundle } from "../src/core/hub";
+import { defaultWorkspace, fromShared, toShared, workspaceFromBundle } from "../src/core/workspace";
 
 describe("workspaces from outside", () => {
   it("survive a round trip through a share link", () => {
@@ -59,5 +60,33 @@ describe("GGUF addresses", () => {
     const direct = "https://huggingface.co/org/model/resolve/main/model.gguf";
     expect(ggufFileUrl(direct)).toBe(direct);
     expect(ggufFileUrl("https://example.com/a/b/blob/main/model.gguf")).toBe("https://example.com/a/b/blob/main/model.gguf");
+  });
+});
+
+describe("opening a model", () => {
+  const bundle: TemplateBundle = {
+    repo: "acme/model",
+    templates: [
+      { name: "default", template: "a", origin: "tokenizer_config.json" },
+      { name: "tool_use", template: "b", origin: "tokenizer_config.json" },
+      { name: "rag", template: "c", origin: "tokenizer_config.json" },
+    ],
+    specialTokens: {},
+    addBosToken: null,
+    addedTokens: [],
+    hasTokenizerJson: false,
+    notes: [],
+  };
+
+  it("picks tool_use when tools are passed, as transformers does", () => {
+    expect(workspaceFromBundle(bundle, defaultWorkspace()).source?.templateName).toBe("default");
+    expect(workspaceFromBundle(bundle, { ...defaultWorkspace(), tools: [] }).source?.templateName).toBe("tool_use");
+  });
+
+  it("keeps the named template picked when the same model is opened again", () => {
+    const onRag = { ...defaultWorkspace(), source: { repo: "acme/model", templateName: "rag" } };
+    expect(workspaceFromBundle(bundle, onRag).source?.templateName).toBe("rag");
+    const otherModel = { ...onRag, source: { repo: "acme/other", templateName: "rag" } };
+    expect(workspaceFromBundle(bundle, otherModel).source?.templateName).toBe("default");
   });
 });

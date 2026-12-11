@@ -84,10 +84,16 @@ export function defaultWorkspace(): Workspace {
   };
 }
 
-/** Loads an imported template into a workspace, keeping the current conversation. */
+/**
+ * Loads an imported template into a workspace, keeping the current conversation.
+ * Opening the same model again keeps the named template the user had picked.
+ */
 export function workspaceFromBundle(bundle: TemplateBundle, current: Workspace, templateName?: string): Workspace {
+  const picked = bundle.repo !== undefined && bundle.repo === current.source?.repo ? current.source.templateName : undefined;
   const chosen =
-    bundle.templates.find((t) => t.name === templateName) ?? pickTemplate(bundle.templates, Boolean(current.tools))!;
+    bundle.templates.find((t) => t.name === templateName) ??
+    bundle.templates.find((t) => t.name === picked) ??
+    pickTemplate(bundle.templates, Boolean(current.tools))!;
   const tokenNames = Object.keys(bundle.specialTokens);
   // Drop special tokens of the previous template; keep flags such as add_generation_prompt.
   const vars = Object.fromEntries(
