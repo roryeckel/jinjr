@@ -149,8 +149,9 @@ function Header() {
             if (!next) return;
             const { ws, templateSwitch } = useStore.getState();
             const fit = inputsForTemplate(next.name, ws, templateSwitch, source?.templateName);
-            useStore.setState({ templateSwitch: fit.change });
             patchWs({ template: next.template, source: { ...source, templateName: next.name, origin: next.origin }, ...fit.patch });
+            // After the patch, which clears the record when it changes the conversation.
+            useStore.setState({ templateSwitch: fit.change });
             if (fit.note) notify(fit.note);
           }}
         >

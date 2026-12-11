@@ -19,12 +19,10 @@ const RAISED = "TemplateRaised";
 // The library throws a plain Error from raise_exception, as it does for a failed
 // render, and refuses to let the context redefine it. Its globals are set with
 // Environment.set, so register a raise_exception that throws the same message
-// under its own name. The original set is kept on the prototype, so loading this
-// module again (hot reload, a second copy) wraps the original, not the wrapper.
-type Patched = typeof Environment.prototype & { jinjrOriginalSet?: typeof Environment.prototype.set };
-const proto = Environment.prototype as Patched;
-const declare = (proto.jinjrOriginalSet ??= proto.set);
-proto.set = function (name, value) {
+// under its own name. Matching by name, not class, keeps this right if the
+// module is evaluated again (hot reload): the newest wrapper's function wins.
+const declare = Environment.prototype.set;
+Environment.prototype.set = function (name, value) {
   if (name !== "raise_exception") return declare.call(this, name, value);
   return declare.call(this, name, (message: string) => {
     const error = new Error(message);

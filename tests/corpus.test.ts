@@ -9,7 +9,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { SAMPLE_DOCUMENT, SCENARIOS } from "../src/core/analyze/scenarios";
 import { inputsForTemplate } from "../src/core/examples";
 import type { NamedTemplate } from "../src/core/hub";
-import { buildContext, defaultWorkspace } from "../src/core/workspace";
+import { buildContext, defaultWorkspace, type Workspace } from "../src/core/workspace";
 import { analyze, tracedRender } from "../src/core/trace";
 import { createPythonEngine, hfEngine } from "./helpers/engines";
 
@@ -114,18 +114,24 @@ describe.skipIf(corpus.length === 0)("real chat templates", () => {
   });
 
   it("render on both engines with the inputs picked for their name", async () => {
-    // Switching to a named template from the starting sample, as the header's menu does.
+    // Switching to a named template, as the header's menu does.
     const problems: string[] = [];
     let checked = 0;
     for (const entry of corpus) {
       if (entry.templates.length < 2) continue;
       for (const { name, template } of entry.templates) {
-        checked++;
-        const ws = defaultWorkspace();
-        const context = { ...entry.specialTokens, ...buildContext({ ...ws, ...inputsForTemplate(name, ws).patch }) };
-        for (const [engine, render] of [["jinja2", python.render], ["hf", hfEngine.render]] as const) {
-          const result = await render(template, context);
-          if (!result.ok) problems.push(`${entry.id}/${name} (${engine}): ${result.error}`);
+        // From the starting sample (an example is swapped in) and from a conversation the user wrote (a sample is added).
+        const starts: [string, Workspace][] = [
+          ["sample", defaultWorkspace()],
+          ["own", { ...defaultWorkspace(), messages: [{ role: "user", content: "Hi" }] }],
+        ];
+        for (const [from, ws] of starts) {
+          checked++;
+          const context = { ...entry.specialTokens, ...buildContext({ ...ws, ...inputsForTemplate(name, ws).patch }) };
+          for (const [engine, render] of [["jinja2", python.render], ["hf", hfEngine.render]] as const) {
+            const result = await render(template, context);
+            if (!result.ok) problems.push(`${entry.id}/${name} from ${from} (${engine}): ${result.error}`);
+          }
         }
       }
     }

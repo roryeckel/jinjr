@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SAMPLE_DOCUMENT, SCENARIOS, WEATHER_TOOL } from "../src/core/analyze/scenarios";
-import { inputsForTemplate, isExampleInputs, scenarioPatch, type InputsChange } from "../src/core/examples";
+import { inputsForTemplate, isExampleInputs, parseInputsChange, scenarioPatch, type InputsChange } from "../src/core/examples";
 import type { TemplateBundle } from "../src/core/hub";
 import { defaultWorkspace, workspaceFromBundle, type Workspace } from "../src/core/workspace";
 
@@ -152,11 +152,54 @@ describe("switching away from a named template", () => {
     expect(notes[1]).toBe("Restored the inputs from before you switched to rag");
   });
 
+  it("is not used once the selected template has another name", () => {
+    // A model loaded later opens on default: the rag switch's record must not undo anything there.
+    const { ws: onRag, last } = switchTo(["rag"], defaultWorkspace());
+    const onDefault = { ...onRag, source: { ...onRag.source, templateName: "default" } };
+    const { ws: after, notes } = switchTo(["tool_use", "default"], onDefault, "default", last);
+    expect(notes[0]).toBe("Loaded the Tool definitions example for the tool_use template");
+    expect(conversation(after)).toEqual(conversation(example("documents")));
+  });
+
+  it("decides what the next template needs after putting the inputs back", () => {
+    // tool_use swaps the Documents example for the Tools one; going on to rag puts the
+    // Documents example back, which already has what rag reads, so nothing more is added.
+    const { ws: onRag, notes, last } = switchTo(["tool_use", "rag"], example("documents"));
+    expect(conversation(onRag)).toEqual(conversation(example("documents")));
+    expect(notes[1]).toBe("Restored the inputs from before you switched to tool_use");
+    expect(last?.applied).toEqual({});
+  });
+
   it("never changes variables", () => {
     const ws = { ...defaultWorkspace(), vars: { add_generation_prompt: false, bos_token: "<s>" } };
     for (const names of [["tool_use"], ["rag"], ["tool_use", "rag", "default"]]) {
       const { ws: after } = switchTo(names, ws);
       expect(after.vars).toEqual(ws.vars);
+    }
+  });
+});
+
+describe("a switch record read back from storage", () => {
+  it("survives a round trip through JSON", () => {
+    const { change } = inputsForTemplate("tool_use", defaultWorkspace(), null, "default");
+    expect(parseInputsChange(JSON.parse(JSON.stringify(change)))).toEqual(change);
+  });
+
+  it("is dropped when it has the wrong shape, so it cannot set anything but the conversation", () => {
+    const messages = [{ role: "user", content: "hi" }];
+    for (const value of [
+      null,
+      "tool_use",
+      { to: "tool_use" },
+      { to: 3, applied: {}, previous: {} },
+      { to: "tool_use", applied: {}, previous: { messages: null } },
+      { to: "tool_use", applied: { messages }, previous: { messages: ["not a message"] } },
+      { to: "tool_use", applied: { template: "x" }, previous: { template: "y" } },
+      { to: "tool_use", applied: { vars: {} }, previous: { vars: {} } },
+      { to: "tool_use", applied: { tools: [] }, previous: {} },
+      { to: "tool_use", applied: { tools: {} }, previous: { tools: null } },
+    ]) {
+      expect(parseInputsChange(value)).toBeNull();
     }
   });
 });

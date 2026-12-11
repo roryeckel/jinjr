@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { PrefixReport } from "../core/analyze/prefix";
-import type { InputsChange } from "../core/examples";
+import { parseInputsChange, type InputsChange } from "../core/examples";
 import { decodeShare } from "../core/share";
 import { analyze, type Analysis, type TracedRender } from "../core/trace";
 import { defaultWorkspace, fromShared, toShared, type SharedWorkspace, type Workspace } from "../core/workspace";
@@ -65,8 +65,9 @@ interface State extends Settings {
   savedId: string | null;
   /**
    * The last switch between a model's named templates in the header, to undo on
-   * switching away. Kept across reloads, model loads and lessons: it only applies
-   * while the template is still the one it switched to and the inputs are as it left them.
+   * switching away. Kept across reloads, model loads and lessons; any other change
+   * to the conversation clears it, so it never undoes inputs the user set. It is
+   * used only while the selected template has the name it switched to.
    */
   templateSwitch: InputsChange | null;
 
@@ -99,8 +100,8 @@ const DEFAULT_SETTINGS: Settings = {
   openRouterKey: "",
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+const conversationChanged = (a: Workspace, b: Workspace) =>
+  a.messages !== b.messages || a.tools !== b.tools || a.documents !== b.documents;
 
 function readJson<T>(key: string): T | null {
   try {
@@ -119,9 +120,7 @@ function initialWorkspace(): { ws: Workspace; savedId: string | null; templateSw
   }
   const stored = readJson<SharedWorkspace>(WS_KEY);
   const savedId = readJson<unknown>(SAVED_ID_KEY);
-  const change = readJson<InputsChange>(SWITCH_KEY);
-  const templateSwitch =
-    change && typeof change.to === "string" && isRecord(change.applied) && isRecord(change.previous) ? change : null;
+  const templateSwitch = parseInputsChange(readJson<unknown>(SWITCH_KEY));
   return stored
     ? { ws: fromShared(stored), savedId: typeof savedId === "string" ? savedId : null, templateSwitch }
     : { ws: defaultWorkspace(), savedId: null, templateSwitch: null };
@@ -158,15 +157,20 @@ export const useStore = create<State>((set, get) => {
     savedId,
 
     patchWs: (patch) => {
-      const next = { ...get().ws, ...patch };
+      const { ws, lessonId } = get();
+      const next = { ...ws, ...patch };
       set({
         ws: next,
+        // Any other change to the conversation makes it the user's: a switch must not undo it later.
+        ...(!lessonId && conversationChanged(ws, next) ? { templateSwitch: null } : {}),
         ...(patch.template !== undefined ? { analysis: analyze(next.template), hover: null, pinned: null, step: null, lintRange: null } : {}),
       });
     },
     replaceWs: (next, options) =>
-      set({
+      set((state) => ({
         ws: next,
+        // Loading a model keeps the conversation; a lesson keeps the user's aside and gives it back.
+        ...(options?.lesson || next === state.lessonBackup || !conversationChanged(state.ws, next) ? {} : { templateSwitch: null }),
         analysis: analyze(next.template),
         results: {},
         resultTemplate: {},
@@ -178,7 +182,7 @@ export const useStore = create<State>((set, get) => {
         lintRange: null,
         tokenCount: null,
         ...(options?.lesson ? {} : { lessonId: null, lessonBackup: null, savedId: options?.savedId ?? null }),
-      }),
+      })),
     set: (patch) => set(patch),
     setSetting: (key, value) => {
       set({ [key]: value } as Pick<State, typeof key>);

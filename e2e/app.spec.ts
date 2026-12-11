@@ -119,6 +119,17 @@ test("switching to a model's rag template brings documents to read, and switchin
   await expect(page.getByText("Restored the inputs from before you switched to rag")).toBeVisible();
   await expect(output(page)).toContainText("<user>Why is the sky blue?");
   await expect(output(page)).not.toContainText("Lisbon");
+
+  // An example the user picks after a switch is theirs: switching away leaves it.
+  await page.getByLabel("Template variant").selectOption("rag");
+  await expect(output(page)).toContainText("[doc: Clear skies all week in Lisbon.]");
+  for (const title of [/^System prompt/, /^Documents \(RAG\)/]) {
+    await page.getByRole("button", { name: "Examples" }).click();
+    await page.getByRole("menuitem", { name: title }).click();
+  }
+  await page.getByLabel("Template variant").selectOption("default");
+  await expect(output(page)).toContainText("<user>What's the weather in Lisbon?");
+  await expect(output(page)).not.toContainText("Why is the sky blue?");
 });
 
 test("a share link restores the template and inputs", async ({ page, context }) => {

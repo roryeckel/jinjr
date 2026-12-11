@@ -3,7 +3,7 @@
  * a model's named template (`rag`, `tool_use`) when the user switches to one.
  */
 import { SAMPLE_DOCUMENT, SCENARIOS, WEATHER_TOOL, type Scenario } from "./analyze/scenarios";
-import { defaultWorkspace, type Message, type Workspace } from "./workspace";
+import { defaultWorkspace, isRecord, type Message, type Workspace } from "./workspace";
 
 type Inputs = Pick<Workspace, "messages" | "tools" | "documents" | "vars">;
 
@@ -55,6 +55,25 @@ export interface InputsChange {
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Fields of a conversation with the right shapes, and nothing else. */
+function isConversationPart(value: unknown): value is Partial<Conversation> {
+  if (!isRecord(value)) return false;
+  return Object.entries(value).every(([field, part]) =>
+    field === "messages"
+      ? Array.isArray(part) && part.every(isRecord)
+      : (field === "tools" || field === "documents") && (part === null || Array.isArray(part)),
+  );
+}
+
+/** A switch record read back from storage, or null when it is not one this version wrote. */
+export function parseInputsChange(value: unknown): InputsChange | null {
+  if (!isRecord(value) || typeof value.to !== "string") return null;
+  const { applied, previous } = value;
+  if (!isConversationPart(applied) || !isConversationPart(previous)) return null;
+  const fields = (part: object) => Object.keys(part).sort().join();
+  return fields(applied) === fields(previous) ? { to: value.to, applied, previous } : null;
+}
 
 /** What the named template needs added to this conversation, or null when it needs nothing. */
 function fitFor(name: string, ws: Conversation): { patch: Partial<Conversation>; note: string } | null {
