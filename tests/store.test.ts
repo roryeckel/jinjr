@@ -64,6 +64,14 @@ describe("switching between named templates", () => {
     expect(ws().tools).toEqual([WEATHER_TOOL]);
   });
 
+  it("forgets the switch when a saved template with another conversation is opened", () => {
+    open();
+    store.getState().patchWs({ messages: [{ role: "user", content: "mine" }] });
+    store.getState().switchTemplate("tool_use");
+    store.getState().replaceWs({ ...ws(), messages: [{ role: "user", content: "saved" }] }, { savedId: "saved" });
+    expect(store.getState().templateSwitch).toBeNull();
+  });
+
   it("keeps the switch when only variables change, even through the JSON tab's new arrays", () => {
     open();
     store.getState().switchTemplate("tool_use");

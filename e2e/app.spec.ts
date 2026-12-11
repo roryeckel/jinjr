@@ -130,6 +130,8 @@ test("switching to a model's rag template brings documents to read, switching ba
     await page.getByRole("menuitem", { name: title }).click();
   }
   await page.getByLabel("Template variant").selectOption("default");
+  // Wait for the default template's render: the rag one would pass the checks below too.
+  await expect(output(page)).not.toContainText("[doc:");
   await expect(output(page)).toContainText("<user>What's the weather in Lisbon?");
   await expect(output(page)).not.toContainText("Why is the sky blue?");
 });

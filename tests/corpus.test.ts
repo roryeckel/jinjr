@@ -9,8 +9,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { SAMPLE_DOCUMENT, SCENARIOS } from "../src/core/analyze/scenarios";
 import { inputsForTemplate } from "../src/core/examples";
 import type { NamedTemplate } from "../src/core/hub";
-import { buildContext, defaultWorkspace, type Workspace } from "../src/core/workspace";
 import { analyze, tracedRender } from "../src/core/trace";
+import { buildContext, defaultWorkspace, type Workspace } from "../src/core/workspace";
 import { createPythonEngine, hfEngine } from "./helpers/engines";
 
 const DIR = fileURLToPath(new URL("./corpus/.cache/", import.meta.url));

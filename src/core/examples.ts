@@ -104,9 +104,9 @@ function fitFor(name: string, ws: Conversation): { patch: Partial<Conversation>;
  *    is swapped for the matching one, and a conversation the user wrote gets
  *    only the missing input.
  *
- * `change` is what to pass as `last` on the next switch. Switching back to the
- * template an untouched switch was for (after opening the model again, say)
- * keeps that switch, so it can still be undone.
+ * `change` is what to pass as `last` on the next switch. Only the last switch is
+ * remembered. Switching back to the template an untouched switch was for (after
+ * opening the model again, say) keeps that switch, so it can still be undone.
  */
 export function inputsForTemplate(
   name: string,
