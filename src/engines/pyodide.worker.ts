@@ -1,13 +1,18 @@
 /// <reference lib="webworker" />
 import type { WorkerRequest, WorkerResponse } from "./protocol";
+import variablesSource from "./template_variables.py?raw";
 import envSource from "./transformers_env.py?raw";
 
 interface PyEnv {
   render_json(payload: string): string;
+}
+
+interface PyAnalysis {
   variables_json(template: string): string;
 }
 
 let env: PyEnv | null = null;
+let analysis: PyAnalysis | null = null;
 const post = (message: WorkerResponse) => self.postMessage(message);
 
 async function boot(base: string): Promise<string> {
@@ -15,7 +20,9 @@ async function boot(base: string): Promise<string> {
   const pyodide = await loadPyodide({ indexURL: base });
   await pyodide.loadPackage("jinja2", { messageCallback: () => {} });
   pyodide.FS.writeFile("/home/pyodide/transformers_env.py", envSource);
+  pyodide.FS.writeFile("/home/pyodide/template_variables.py", variablesSource);
   env = pyodide.pyimport("transformers_env") as PyEnv;
+  analysis = pyodide.pyimport("template_variables") as PyAnalysis;
   const versions = pyodide.runPython("import jinja2, platform; f'Jinja2 {jinja2.__version__} on Python {platform.python_version()}'");
   return String(versions);
 }
@@ -30,7 +37,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     }
     return;
   }
-  if (!env) return;
+  if (!env || !analysis) return;
   if (request.type === "render") {
     const payload = JSON.stringify({
       template: request.template,
@@ -48,7 +55,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   } else {
     let variables: string[] | null = null;
     try {
-      const answer = JSON.parse(env.variables_json(request.template));
+      const answer = JSON.parse(analysis.variables_json(request.template));
       if (answer.ok) variables = answer.variables;
     } catch {
       variables = null;

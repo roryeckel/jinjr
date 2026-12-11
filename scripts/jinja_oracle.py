@@ -10,10 +10,19 @@ import json
 import pathlib
 import sys
 
-ENV_FILE = pathlib.Path(__file__).resolve().parent.parent / "src" / "engines" / "transformers_env.py"
-spec = importlib.util.spec_from_file_location("transformers_env", ENV_FILE)
-env = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(env)
+ENGINES = pathlib.Path(__file__).resolve().parent.parent / "src" / "engines"
+
+
+def load(name):
+    """Imports src/engines/<name>.py under its own name, so the modules there can import each other."""
+    spec = importlib.util.spec_from_file_location(name, ENGINES / f"{name}.py")
+    module = sys.modules[name] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+env = load("transformers_env")
+analysis = load("template_variables")
 
 sys.stdin.reconfigure(encoding="utf-8", newline="\n")
 sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -24,7 +33,7 @@ for line in sys.stdin:
         continue
     request = json.loads(line)
     if request.get("op") == "variables":
-        response = env.variables_json(request["template"])
+        response = analysis.variables_json(request["template"])
     else:
         response = env.render_json(line)
     sys.stdout.write(response.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029") + "\n")

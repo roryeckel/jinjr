@@ -13,8 +13,9 @@ It is a static site. There is no server: templates render in your browser.
 **Render**
 
 - Two engines side by side: real Python Jinja2 (through Pyodide), configured exactly like `transformers.apply_chat_template`, and `@huggingface/jinja`, which transformers.js and the Hub widgets use. Any disagreement between them is reported.
-- Inputs as a form or as JSON: messages (including content parts, tool calls, reasoning), tools, documents, and every variable the template reads (`add_generation_prompt`, `enable_thinking`, `bos_token`, ...), detected automatically.
+- Inputs as a form or as JSON: messages (including content parts, tool calls, reasoning), tools, documents, and every variable the template reads (`add_generation_prompt`, `enable_thinking`, `bos_token`, ...), detected automatically. Setting a variable fills in a value of the right kind that the template accepts: one it compares the variable against, such as `thinking_mode` "chat" for DeepSeek but "enabled" for MiniMax.
 - `continue_final_message` is emulated the way transformers does it.
+- A template that uses `tools` or `documents` as a list fails when none are passed, because transformers then passes None. The error says so and offers to pass a sample, and Explain draws such an input dashed in grey.
 
 **Understand**
 
@@ -26,9 +27,9 @@ It is a static site. There is no server: templates render in your browser.
 
 **Check**
 
-- **Capability matrix.** Runs ten kinds of conversation (system prompt, tools, tool calls, reasoning, images, documents, ...) through both engines and shows which work, which fail and which silently drop content.
+- **Capability matrix.** Runs ten kinds of conversation (system prompt, tools, tool calls, reasoning, images, documents, ...) through both engines and shows which work, which fail, which silently drop content and which print a message's list of content parts as raw data instead of its text.
 - **Lints.** Doubled BOS, an ignored generation prompt, history rewriting that breaks prompt caching (prefix stability), `strftime_now`, constructs transformers.js cannot run, and more.
-- **Diff** between engines, with and without the generation prompt, and across turns.
+- **Diff** between engines, with and without the generation prompt, across turns, against the model's other named templates, and against the template before your edits. When the other template reads tools or documents and none are passed, both are rendered with a sample added, and the panel says so.
 - **Tokens.** Load the model's tokenizer to see token boundaries, ids and the count.
 - **Run.** Send the conversation to a hosted model through OpenRouter with your own key, then append the reply to see how the template formats it on the next turn.
 
@@ -36,7 +37,8 @@ It is a static site. There is no server: templates render in your browser.
 
 - Start from a real model: the Library lists 28 models whose templates are worth reading, from Zephyr to Nemotron 3 Ultra, in one folder per family. Each template is downloaded from the Hub when you click it.
 - Import from the Hugging Face Hub by model id (named templates, `chat_template.jinja`, GGUF files), from a file (`.jinja`, `tokenizer_config.json`, `.gguf`, ...), or by pasting.
-- Switch between a model's named templates in the header. Picking `rag` when no documents are passed, or `tool_use` when no tools are passed, swaps the starting conversation or an unedited example for the matching example, or adds a sample document or tool to a conversation you wrote. Switching away puts back what the switch changed, as long as the conversation has not changed since. Variables are left alone.
+- Switch between a model's named templates in the header. Picking `rag` when no documents are passed, or `tool_use` when no tools are passed, swaps the starting conversation or an unedited example for the matching example, or adds a sample document or tool to a conversation you wrote. Switching away puts back what the switch changed, as long as the conversation has not changed since. Opening another model first does the same, so the sample does not follow you there. A switch leaves variables alone. Edits to a template stay with it when you switch away and come back when you return. A workspace still under the name it was opened with takes the new template's name. The model's templates, edits included, are kept across reloads and in saved templates, but not in share links.
+- Opening a model keeps the conversation and `add_generation_prompt`, takes the model's special tokens, and drops other variables: flags for one model often break the next, even under a name it also reads.
 - A builder that writes a clean, commented template from a few choices (ChatML, header tokens, `[INST]` blocks or turn markers; system prompt, tools, reasoning, BOS).
 - Save templates in the browser, export as `.jinja`, `chat_template.json`, a patched `tokenizer_config.json` or a Python snippet, and share a link that carries the template and inputs in the URL.
 - Eight guided lessons, from the messages loop to tool calls and the generation mask.
@@ -107,7 +109,7 @@ The first `dev` or `build` copies the Pyodide runtime into `public/pyodide`, so 
 
 ```
 src/core/        Lexer, whitespace rules, instrumentation, trace decoding, analysis. No UI code.
-src/engines/     The two engines, their Web Workers and the transformers-equivalent environment.
+src/engines/     The two engines, their Web Workers, the transformers-equivalent environment and the variable analysis.
 src/state/       Store and render loop.
 src/ui/          React interface.
 src/lessons/     Guided lessons.

@@ -2,8 +2,38 @@
  * Loading the example conversations into a workspace, and fitting the inputs to
  * a model's named template (`rag`, `tool_use`) when the user switches to one.
  */
-import { SAMPLE_DOCUMENT, SCENARIOS, WEATHER_TOOL, type Scenario } from "./analyze/scenarios";
+import { SAMPLE_DOCUMENT, SAMPLE_TOOL_CALL, SCENARIOS, WEATHER_TOOL, type Scenario } from "./analyze/scenarios";
 import { defaultWorkspace, isRecord, type Message, type Workspace } from "./workspace";
+
+/**
+ * The tool message "Add tool" appends: the answer to the first call of the last
+ * assistant message that no tool message after it answers yet. An answer whose
+ * tool_call_id names a call answers that call; the others answer the remaining
+ * calls in order.
+ * With no call to answer it falls back to the sample call's id and name.
+ */
+export function nextToolMessage(messages: Message[]): Message {
+  const at = messages.findLastIndex((message) => message.role === "assistant");
+  const calls = at === -1 || !Array.isArray(messages[at].tool_calls) ? [] : (messages[at].tool_calls as unknown[]).filter(isRecord);
+  const answers = messages.slice(at + 1).filter((message) => message.role === "tool");
+  const ids = new Set(calls.map((call) => call.id).filter((id) => typeof id === "string"));
+  const answeredById = new Set(answers.map((message) => message.tool_call_id).filter((id) => typeof id === "string" && ids.has(id)));
+  // Answers that name no call answer the calls not answered by id, in order.
+  let byPosition = answers.filter((message) => !answeredById.has(message.tool_call_id)).length;
+  const open = calls.find((call) => {
+    if (answeredById.has(call.id)) return false;
+    return byPosition-- <= 0;
+  });
+  if (!open) return { role: "tool", tool_call_id: SAMPLE_TOOL_CALL.id, name: SAMPLE_TOOL_CALL.function.name, content: "" };
+  // {function: {name}} as in OpenAI's format, or a flat {name} that some templates also accept.
+  const name = isRecord(open.function) && typeof open.function.name === "string" ? open.function.name : typeof open.name === "string" ? open.name : undefined;
+  return {
+    role: "tool",
+    ...(typeof open.id === "string" ? { tool_call_id: open.id } : {}),
+    ...(name !== undefined ? { name } : {}),
+    content: "",
+  };
+}
 
 type Inputs = Pick<Workspace, "messages" | "tools" | "documents" | "vars">;
 
@@ -82,14 +112,57 @@ export function parseInputsChange(value: unknown): InputsChange | null {
   return fields(applied) === fields(previous) ? { to: value.to, applied, previous } : null;
 }
 
-/** What the named template needs added to this conversation, or null when it needs nothing. */
-function fitFor(name: string, ws: Conversation): { patch: Partial<Conversation>; note: string } | null {
+/**
+ * The sample input the named template reads and the conversation lacks, to add
+ * to the conversation as it is, or null when it lacks nothing. `what` names
+ * the sample ("a sample tool") and `field` the input it goes in.
+ */
+export function sampleFor(name: string, ws: Conversation): { patch: Partial<Conversation>; what: string; field: "tools" | "documents" } | null {
   const need = NEEDS[name];
   if (!need || ws[need.field] !== null) return null;
+  return { patch: { [need.field]: [need.sample] }, what: need.what, field: need.field };
+}
+
+/** What the named template needs added to this conversation, or null when it needs nothing. */
+function fitFor(name: string, ws: Conversation): { patch: Partial<Conversation>; note: string } | null {
+  const sample = sampleFor(name, ws);
+  if (!sample) return null;
   if (isExampleInputs(ws)) {
-    return { patch: conversationOf(need.example), note: `Loaded the ${need.example.title} example for the ${name} template` };
+    const example = NEEDS[name].example;
+    return { patch: conversationOf(example), note: `Loaded the ${example.title} example for the ${name} template` };
   }
-  return { patch: { [need.field]: [need.sample] }, note: `Added ${need.what}, which the ${name} template reads` };
+  return { patch: sample.patch, note: `Added ${sample.what}, which the ${name} template reads` };
+}
+
+/** Whether the conversation still holds what the switch set, so undoing it takes back nothing the user did. */
+export const switchUntouched = (last: InputsChange, ws: Conversation) =>
+  (Object.keys(last.applied) as (keyof Conversation)[]).every((field) => same(ws[field], last.applied[field]));
+
+/** The samples "Pass a sample" can add: the same ones a switch to tool_use or rag adds. */
+export const SAMPLE_INPUTS = { tools: WEATHER_TOOL, documents: SAMPLE_DOCUMENT } as const;
+
+/**
+ * The code in a piece of template: what is inside {{ }} and {% %}, with string
+ * literals emptied, so that text such as "You can use tools." is not taken for code.
+ */
+const codeOf = (template: string) =>
+  [...template.matchAll(/\{[{%]([\s\S]*?)[}%]\}/g)].map((m) => m[1].replace(/(['"])(?:\\.|(?!\1)[^\\\n])*\1/g, "''")).join("\n");
+
+/** Whether the template uses the input as a list or a value: looped over, filtered, indexed, read or passed on, not only tested. */
+const usesInput = (field: string, template: string) =>
+  new RegExp(`\\bin\\s+${field}\\b|\\b${field}\\s*[|[.]|[(,]\\s*${field}\\s*[),]`).test(codeOf(template));
+
+/**
+ * The inputs a failed render was missing: tools or documents the template uses
+ * as a list while none are passed, so it got None. Both engines name the None
+ * in their message ("'NoneType' object is not iterable", "got NullValue").
+ * When the error has a line, the input must be used on that line; otherwise a
+ * None from elsewhere (a message's content, a variable) would be blamed on it.
+ */
+export function noneInputs(failure: { error: string; line?: number }, template: string, ws: Conversation): ("tools" | "documents")[] {
+  if (!/NoneType|NullValue/.test(failure.error)) return [];
+  const line = failure.line ? template.split("\n")[failure.line - 1] : undefined;
+  return (["tools", "documents"] as const).filter((field) => ws[field] === null && usesInput(field, line ?? template));
 }
 
 /**
@@ -105,8 +178,9 @@ function fitFor(name: string, ws: Conversation): { patch: Partial<Conversation>;
  *    only the missing input.
  *
  * `change` is what to pass as `last` on the next switch. Only the last switch is
- * remembered. Switching back to the template an untouched switch was for (after
- * opening the model again, say) keeps that switch, so it can still be undone.
+ * remembered. Switching back to the template an untouched switch was for keeps
+ * that switch, so it can still be undone. (Opening a model undoes and forgets it
+ * first: see the store's `openBundle`.)
  */
 export function inputsForTemplate(
   name: string,
@@ -114,8 +188,7 @@ export function inputsForTemplate(
   last: InputsChange | null = null,
   from?: string,
 ): { patch: Partial<Conversation>; note: string | null; change: InputsChange } {
-  const untouched =
-    last !== null && (Object.keys(last.applied) as (keyof Conversation)[]).every((field) => same(ws[field], last.applied[field]));
+  const untouched = last !== null && switchUntouched(last, ws);
   const undone = untouched && last.to === from ? last : null;
   const restore = undone?.previous ?? {};
   const base = { ...ws, ...restore };

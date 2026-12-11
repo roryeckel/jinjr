@@ -6,11 +6,14 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { SAMPLE_DOCUMENT, SCENARIOS } from "../src/core/analyze/scenarios";
-import { inputsForTemplate } from "../src/core/examples";
+import { judge, SAMPLE_DOCUMENT, SAMPLE_TOOL_CALL, SCENARIOS, WEATHER_TOOL } from "../src/core/analyze/scenarios";
+import { ALWAYS_PASSED, variableExample, variableKind } from "../src/core/analyze/variables";
+import { inputsForTemplate, nextToolMessage } from "../src/core/examples";
 import type { NamedTemplate } from "../src/core/hub";
 import { analyze, tracedRender } from "../src/core/trace";
-import { buildContext, defaultWorkspace, type Workspace } from "../src/core/workspace";
+import { buildContext, defaultWorkspace, type Message, type Workspace } from "../src/core/workspace";
+import type { RenderContext } from "../src/engines/types";
+import { LESSONS } from "../src/lessons";
 import { createPythonEngine, hfEngine } from "./helpers/engines";
 
 const DIR = fileURLToPath(new URL("./corpus/.cache/", import.meta.url));
@@ -137,5 +140,186 @@ describe.skipIf(corpus.length === 0)("real chat templates", () => {
     }
     expect(problems).toEqual([]);
     expect(checked).toBeGreaterThan(0);
+  });
+
+  describe("sample conversations", () => {
+    const engines = [["jinja2", python.render], ["hf", hfEngine.render]] as const;
+    const scenario = (id: string) => SCENARIOS.find((s) => s.id === id)!;
+    /** Every template of the corpus, with the special tokens of its model. */
+    const templates = () => corpus.flatMap((entry) => entry.templates.map(({ name, template }) => ({ id: `${entry.id}/${name}`, template, tokens: entry.specialTokens })));
+    const find = (id: string) => {
+      const found = templates().find((t) => t.id === id);
+      if (!found) throw new Error(`${id} is not in the corpus`);
+      return found;
+    };
+
+    it("render the tool call on Mistral's templates, which accept only nine-character ids", async () => {
+      const problems: string[] = [];
+      for (const id of ["mistralai/Mistral-7B-Instruct-v0.3/default", "mistralai/Mistral-Nemo-Instruct-2407/default", "mistralai/Mistral-Small-3.1-24B-Instruct-2503/default"]) {
+        const { template, tokens } = find(id);
+        for (const [engine, render] of engines) {
+          const outcome = judge(scenario("tool_call"), await render(template, { ...tokens, ...scenario("tool_call").context }));
+          if (outcome.status !== "ok") problems.push(`${id} (${engine}): ${outcome.status === "error" ? outcome.error : outcome.status}`);
+        }
+      }
+      expect(problems).toEqual([]);
+    });
+
+    it("include a tool reply from the Messages tab that answers the call it follows", async () => {
+      // As built in the Messages tab: an assistant turn with a call (not the sample: a reply that
+      // fell back to the sample's id would then show), then "Add tool".
+      const call = { id: "Xy7Kp2Qr9", type: "function", function: { name: "get_weather", arguments: { city: "Lisboa" } } };
+      const messages: Message[] = [{ role: "user", content: "What's the weather in Lisbon?" }, { role: "assistant", content: "", tool_calls: [call] }];
+      messages.push({ ...nextToolMessage(messages), content: '{"temp_c": 24}' });
+      const problems: string[] = [];
+      const printing = new Set<string>();
+      for (const { id, template, tokens } of templates()) {
+        for (const [engine, render] of engines) {
+          if (!(await render(template, { ...tokens, ...scenario("tool_call").context })).ok) continue;
+          const result = await render(template, { ...tokens, messages, tools: [WEATHER_TOOL], add_generation_prompt: true });
+          if (!result.ok) problems.push(`${id} (${engine}): ${result.error}`);
+          else if (result.output.includes(call.id)) {
+            // Templates that print ids (Mistral, Kimi, Falcon) show which call the reply answers.
+            printing.add(id);
+            if (result.output.includes(SAMPLE_TOOL_CALL.id)) problems.push(`${id} (${engine}): the reply answers the sample call`);
+          }
+        }
+      }
+      expect(problems).toEqual([]);
+      expect(printing).toContain("mistralai/Mistral-7B-Instruct-v0.3/default");
+    });
+
+    it("judge a tool call the template never prints as dropped", async () => {
+      // The user message names Lisbon; only the call's own argument shows the call was printed.
+      const silent = [
+        "HuggingFaceTB/SmolLM2-1.7B-Instruct/default", "HuggingFaceTB/SmolLM3-3B/default", "HuggingFaceTB/SmolVLM2-2.2B-Instruct/default",
+        "NousResearch/Hermes-3-Llama-3.1-8B/default", "Qwen/Qwen2.5-VL-7B-Instruct/default", "deepseek-ai/DeepSeek-V3/default",
+        "deepseek-ai/deepseek-coder-6.7b-instruct/default", "ibm-granite/granite-3.3-8b-instruct/default",
+        "internlm/internlm3-8b-instruct/default", "microsoft/Phi-4-mini-instruct/default",
+      ];
+      const problems: string[] = [];
+      for (const id of silent) {
+        const { template, tokens } = find(id);
+        for (const [engine, render] of engines) {
+          const outcome = judge(scenario("tool_call"), await render(template, { ...tokens, ...scenario("tool_call").context }));
+          if (outcome.status === "ok") problems.push(`${id} (${engine}) is judged ok`);
+        }
+      }
+      expect(problems).toEqual([]);
+    });
+
+    it("never judge a printed list of content parts ok", async () => {
+      const multimodal = scenario("multimodal");
+      const printed = new Set<string>();
+      const problems: string[] = [];
+      for (const { id, template, tokens } of templates()) {
+        for (const [engine, render] of engines) {
+          const result = await render(template, { ...tokens, ...multimodal.context });
+          // JSON from the JS engine, a Python dict from Jinja2.
+          if (!result.ok || !(result.output.includes('"type": "image"') || result.output.includes("'type': 'image'"))) continue;
+          printed.add(id);
+          if (judge(multimodal, result).status === "ok") problems.push(`${id} (${engine})`);
+        }
+      }
+      expect(problems).toEqual([]);
+      expect(printed).toContain("HuggingFaceH4/zephyr-7b-beta/default");
+    });
+
+    it("include lesson conversations that render wherever a conversation of the same kind does", async () => {
+      // The tools lesson teaches two calls answered at once, which these templates refuse.
+      const parallelCallsRefused = ["meta-llama/Llama-3.1-8B-Instruct/default", "meta-llama/Llama-3.2-3B-Instruct/default", "meta-llama/Llama-3.3-70B-Instruct/default"];
+      const conversations = LESSONS.flatMap((lesson) =>
+        [{ label: lesson.id, context: lesson.context }, ...lesson.checks.map((check) => ({ label: `${lesson.id} ${check.label}`, context: check.context }))].map(
+          ({ label, context }) => {
+            // The lesson's own tokens belong to its exercise; each template gets its model's.
+            const inputs = Object.fromEntries(Object.entries(context).filter(([key]) => !/_token$/.test(key))) as RenderContext;
+            const messages = inputs.messages as Message[];
+            const parallel = messages.some((m) => Array.isArray(m.tool_calls) && m.tool_calls.length > 1);
+            // Compared with the examples that have the same kinds of message.
+            const like = [
+              messages.some((m) => m.role === "system") ? "system" : "single",
+              ...(messages.some((m) => m.role === "assistant") ? ["multi_turn"] : []),
+              ...(messages.some((m) => m.role === "tool" || m.tool_calls) ? ["tool_call"] : []),
+            ];
+            return { label, inputs, parallel, like };
+          },
+        ),
+      );
+      const problems: string[] = [];
+      for (const { id, template, tokens } of templates()) {
+        for (const [engine, render] of engines) {
+          for (const { label, inputs, parallel, like } of conversations) {
+            if (parallel && parallelCallsRefused.includes(id)) continue;
+            const examples = await Promise.all(like.map((example) => render(template, { ...tokens, ...scenario(example).context })));
+            if (examples.some((example) => !example.ok)) continue;
+            const result = await render(template, { ...tokens, ...inputs });
+            if (!result.ok) problems.push(`${id} (${engine}) / ${label}: ${result.error}`);
+          }
+        }
+      }
+      expect(problems).toEqual([]);
+    });
+  });
+
+  describe("variables", () => {
+    const named = (id: string) => {
+      const entry = corpus.find((e) => id.startsWith(`${e.id}/`));
+      const found = entry?.templates.find((t) => `${entry.id}/${t.name}` === id);
+      if (!entry || !found) throw new Error(`${id} is not in the corpus`);
+      return { template: found.template, tokens: entry.specialTokens };
+    };
+
+    it("do not include a macro's name or parameters", async () => {
+      const own: Record<string, string[]> = {
+        // Macro parameters: visible_text(content), render_content(content, …), joined_text(blocks).
+        "MiniMaxAI/MiniMax-M3/default": ["content"],
+        "Qwen/Qwen3.8-27B/default": ["content"],
+        "zai-org/GLM-4.5/default": ["content"],
+        "deepseek-ai/DeepSeek-V4.1-Flash/default": ["blocks"],
+        // Also macros defined inside {% if tools %}, which Jinja2 cannot prove exist where they are called.
+        "zai-org/GLM-5.3/default": ["content", "tool_to_json", "tool_references_to_response"],
+      };
+      const problems: string[] = [];
+      for (const [id, names] of Object.entries(own)) {
+        const answer = await python.variables(named(id).template);
+        for (const name of names) if (answer.variables?.includes(name)) problems.push(`${id} lists ${name}`);
+      }
+      expect(problems).toEqual([]);
+    });
+
+    it("render with the value the Variables tab offers for them", async () => {
+      // Rules a template sets on the conversation or engine limits, not on the variable's value.
+      const exceptions: Record<string, string> = {
+        // With thinking on, every earlier assistant reply must contain </think>.
+        "NousResearch/Hermes-4.3-36B/default thinking": "both",
+        // builtin_tools is read through the reject filter, which @huggingface/jinja lacks.
+        "meta-llama/Llama-3.1-8B-Instruct/default builtin_tools": "hf",
+        "meta-llama/Llama-3.3-70B-Instruct/default builtin_tools": "hf",
+      };
+      const problems: string[] = [];
+      let checked = 0;
+      for (const entry of corpus) {
+        for (const { name, template } of entry.templates) {
+          const base = { ...entry.specialTokens, ...buildContext(defaultWorkspace()) };
+          const read = ((await python.variables(template)).variables ?? []).filter((v) => !ALWAYS_PASSED.includes(v) && !/_token$/.test(v));
+          for (const [engine, render] of [["jinja2", python.render], ["hf", hfEngine.render]] as const) {
+            if (!(await render(template, base)).ok) continue;
+            for (const variable of read) {
+              const skip = exceptions[`${entry.id}/${name} ${variable}`];
+              if (skip === "both" || skip === engine) continue;
+              // The boolean buttons offer true and false; Set offers variableExample.
+              const values = variableKind(variable, template) === "boolean" ? [true, false] : [variableExample(variable, template)];
+              for (const value of values) {
+                checked++;
+                const result = await render(template, { ...base, [variable]: value });
+                if (!result.ok) problems.push(`${entry.id}/${name} (${engine}) ${variable}=${JSON.stringify(value)}: ${result.error}`);
+              }
+            }
+          }
+        }
+      }
+      expect(problems).toEqual([]);
+      expect(checked).toBeGreaterThan(100);
+    });
   });
 });

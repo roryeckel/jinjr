@@ -2,7 +2,6 @@
 import { useEffect, useRef, useState } from "react";
 import { importGgufFile, importGgufUrl } from "../../core/gguf";
 import { HubError, maybeUnescape, parseRepoId, parseTemplateFile, searchModels, type ModelHit, type TemplateBundle } from "../../core/hub";
-import { workspaceFromBundle } from "../../core/workspace";
 import { useStore } from "../../state/store";
 import { normalizeNewlines } from "../../core/lexer";
 import { Badge, Button, cx, Dialog, inputClass, Tabs, textareaClass, Toggle } from "../kit";
@@ -13,7 +12,7 @@ type Source = "hub" | "file" | "paste";
 function useBundle(onDone: () => void) {
   return (bundle: TemplateBundle) => {
     const state = useStore.getState();
-    state.replaceWs(workspaceFromBundle(bundle, state.ws));
+    state.openBundle(bundle);
     const extra = bundle.templates.length > 1 ? ` (${bundle.templates.length} templates; pick one in the header)` : "";
     state.notify(`Template loaded${extra}`);
     onDone();

@@ -1,9 +1,10 @@
 import { create } from "zustand";
 import type { PrefixReport } from "../core/analyze/prefix";
-import { inputsForTemplate, parseInputsChange, sameConversation, type InputsChange } from "../core/examples";
+import { inputsForTemplate, parseInputsChange, sameConversation, switchUntouched, type InputsChange } from "../core/examples";
+import type { TemplateBundle } from "../core/hub";
 import { decodeShare } from "../core/share";
 import { analyze, type Analysis, type TracedRender } from "../core/trace";
-import { defaultWorkspace, fromShared, toShared, type SharedWorkspace, type Workspace } from "../core/workspace";
+import { defaultWorkspace, fromShared, templateTitle, toSaved, workspaceFromBundle, type SharedWorkspace, type Workspace } from "../core/workspace";
 import type { EngineStatus } from "../engines/pool";
 import type { EngineId, RenderResult } from "../engines/types";
 
@@ -65,9 +66,10 @@ interface State extends Settings {
   savedId: string | null;
   /**
    * The last switch between a model's named templates in the header, to undo on
-   * switching away. Kept across reloads, model loads and lessons; any other change
-   * to the conversation clears it, so it never undoes inputs the user set. It is
-   * used only while the selected template has the name it switched to.
+   * switching away. Kept across reloads and lessons; any other change to the
+   * conversation clears it, so it never undoes inputs the user set. It is used
+   * only while the selected template has the name it switched to. Opening a
+   * model undoes it first (see `openBundle`), and then forgets it.
    */
   templateSwitch: InputsChange | null;
 
@@ -81,8 +83,20 @@ interface State extends Settings {
    * A lesson leaves it alone: it still belongs to the workspace put back afterwards.
    */
   replaceWs(ws: Workspace, options?: { lesson?: boolean; savedId?: string | null }): void;
-  /** Switches to another of the model's named templates, fitting the inputs to it (see `inputsForTemplate`). */
+  /**
+   * Switches to another of the model's named templates, fitting the inputs to it
+   * (see `inputsForTemplate`). Edits to the template switched away from are kept
+   * with it and come back on switching to it again. A workspace still under the
+   * name it was opened with is renamed after the new template.
+   */
   switchTemplate(name: string): void;
+  /**
+   * Opens a model's templates (from the Hub, a file or a paste), keeping the
+   * conversation. A switch that is untouched is undone first, so the sample tool
+   * or document it added does not follow into the next model, where it could
+   * decide which template opens.
+   */
+  openBundle(bundle: TemplateBundle): void;
   set(patch: Partial<State>): void;
   setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void;
   notify(message: string): void;
@@ -191,13 +205,38 @@ export const useStore = create<State>((set, get) => {
       })),
     switchTemplate: (name) => {
       const { ws, templateSwitch, patchWs, notify } = get();
-      const next = ws.siblings.find((t) => t.name === name);
-      if (!next) return;
-      const fit = inputsForTemplate(name, ws, templateSwitch, ws.source?.templateName);
-      patchWs({ template: next.template, source: { ...ws.source, templateName: name, origin: next.origin }, ...fit.patch });
+      const from = ws.source?.templateName;
+      const current = ws.siblings.find((t) => t.name === from);
+      // Edits stay with the template they were made to.
+      const edited = current !== undefined && current.template !== ws.template;
+      const siblings = edited ? ws.siblings.map((t) => (t === current ? { ...t, template: ws.template } : t)) : ws.siblings;
+      const next = siblings.find((t) => t.name === name);
+      if (!next || name === from) return;
+      const label = ws.source?.repo ?? ws.source?.origin;
+      const generated = label !== undefined && from !== undefined && ws.name === templateTitle(label, from);
+      const fit = inputsForTemplate(name, ws, templateSwitch, from);
+      patchWs({
+        template: next.template,
+        siblings,
+        source: { ...ws.source, templateName: name, origin: next.origin },
+        ...(generated ? { name: templateTitle(ws.source?.repo ?? next.origin, name) } : {}),
+        ...fit.patch,
+      });
       // After the patch, which clears the record when it changes the conversation.
       set({ templateSwitch: fit.change });
-      if (fit.note) notify(fit.note);
+      const kept = edited ? `Kept your edits to ${from}: they come back when you switch to it` : null;
+      const note = [fit.note, kept].filter(Boolean).join(". ");
+      if (note) notify(note);
+    },
+    openBundle: (bundle) => {
+      const { ws, templateSwitch, lessonId, replaceWs } = get();
+      // During a lesson the conversation is the lesson's, which no switch set.
+      const undo =
+        !lessonId && templateSwitch && templateSwitch.to === ws.source?.templateName && switchUntouched(templateSwitch, ws)
+          ? templateSwitch.previous
+          : {};
+      replaceWs(workspaceFromBundle(bundle, { ...ws, ...undo }));
+      set({ templateSwitch: null });
     },
     set: (patch) => set(patch),
     setSetting: (key, value) => {
@@ -224,7 +263,7 @@ useStore.subscribe((state, previous) => {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try {
-      localStorage.setItem(WS_KEY, JSON.stringify(toShared(state.ws)));
+      localStorage.setItem(WS_KEY, JSON.stringify(toSaved(state.ws)));
       localStorage.setItem(SAVED_ID_KEY, JSON.stringify(state.savedId));
       localStorage.setItem(SWITCH_KEY, JSON.stringify(state.templateSwitch));
     } catch {

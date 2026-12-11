@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { SAMPLE_DOCUMENT, SCENARIOS, WEATHER_TOOL } from "../src/core/analyze/scenarios";
-import { inputsForTemplate, isExampleInputs, parseInputsChange, scenarioPatch, type InputsChange } from "../src/core/examples";
-import { defaultWorkspace, workspaceFromBundle, type Workspace } from "../src/core/workspace";
+import { afterAll, describe, expect, it } from "vitest";
+import { judge, SAMPLE_DOCUMENT, SAMPLE_TOOL_CALL, SCENARIOS, WEATHER_TOOL } from "../src/core/analyze/scenarios";
+import { inputsForTemplate, isExampleInputs, nextToolMessage, noneInputs, parseInputsChange, sampleFor, scenarioPatch, type InputsChange } from "../src/core/examples";
+import { defaultWorkspace, workspaceFromBundle, type Message, type Workspace } from "../src/core/workspace";
 import { modelBundle } from "./helpers/bundle";
+import { createPythonEngine, hfEngine } from "./helpers/engines";
+
+const python = createPythonEngine();
+afterAll(() => python.close());
 
 const scenario = (id: string) => SCENARIOS.find((s) => s.id === id)!;
 /** A workspace holding an example, loaded the way the Examples menu does. */
@@ -37,6 +41,82 @@ describe("examples", () => {
     expect(isExampleInputs(defaultWorkspace())).toBe(true);
     expect(isExampleInputs(example("tool_call"))).toBe(true);
     expect(isExampleInputs(mine())).toBe(false);
+  });
+});
+
+describe("the sample tool call", () => {
+  it("has an id Mistral's templates accept, and the tool-call example uses it", () => {
+    expect(SAMPLE_TOOL_CALL.id).toMatch(/^[a-zA-Z0-9]{9}$/);
+    const messages = scenario("tool_call").context.messages as Message[];
+    expect(messages[1].tool_calls).toEqual([SAMPLE_TOOL_CALL]);
+    expect(messages[2].tool_call_id).toBe(SAMPLE_TOOL_CALL.id);
+  });
+
+  it("is judged by an argument that appears nowhere else in the example", () => {
+    const toolCall = scenario("tool_call");
+    const argument = toolCall.probes.find((p) => p.label === "tool call arguments")!.text;
+    const { tool_calls: _calls, ...rest } = (toolCall.context.messages as Message[])[1];
+    const elsewhere = JSON.stringify({ ...toolCall.context, messages: (toolCall.context.messages as Message[]).map((m, i) => (i === 1 ? rest : m)) });
+    expect(elsewhere).not.toContain(argument);
+    expect(judge(toolCall, { ok: true, output: "user: What's the weather in Lisbon? tool: clear" }).status).toBe("dropped");
+  });
+});
+
+describe("a printed list of content parts", () => {
+  it("is reported, from either engine", () => {
+    const multimodal = scenario("multimodal");
+    for (const output of [`[{'type': 'image'}, {'type': 'text', 'text': "What's the weather in Lisbon?"}]`, `{"type": "image"},{"type": "text", "text": "What's the weather in Lisbon?"}`]) {
+      expect(judge(multimodal, { ok: true, output }).status).toBe("stringified");
+    }
+    expect(judge(multimodal, { ok: true, output: "<image>What's the weather in Lisbon?" }).status).toBe("ok");
+  });
+});
+
+describe("a tool message added in the Messages tab", () => {
+  const call = (id: string | undefined, name: string) => ({ ...(id ? { id } : {}), type: "function", function: { name, arguments: {} } });
+  const asked = (...calls: object[]): Message[] => [{ role: "user", content: "Hi" }, { role: "assistant", content: "", tool_calls: calls }];
+
+  it("answers the first call of the last assistant turn that has no answer yet", () => {
+    const messages = asked(call("aaaaaaaa1", "first"), call("bbbbbbbb2", "second"));
+    expect(nextToolMessage(messages)).toEqual({ role: "tool", tool_call_id: "aaaaaaaa1", name: "first", content: "" });
+    messages.push({ role: "tool", tool_call_id: "aaaaaaaa1", content: "1" });
+    expect(nextToolMessage(messages)).toEqual({ role: "tool", tool_call_id: "bbbbbbbb2", name: "second", content: "" });
+    // Answers are matched by id, not by position.
+    const outOfOrder = [...asked(call("aaaaaaaa1", "first"), call("bbbbbbbb2", "second")), { role: "tool", tool_call_id: "bbbbbbbb2", content: "2" }];
+    expect(nextToolMessage(outOfOrder).tool_call_id).toBe("aaaaaaaa1");
+  });
+
+  it("matches answers by position when the calls have no ids", () => {
+    const messages = [...asked(call(undefined, "first"), call(undefined, "second")), { role: "tool", content: "1" }];
+    expect(nextToolMessage(messages)).toEqual({ role: "tool", name: "second", content: "" });
+  });
+
+  it("matches answers without ids to calls with ids by position", () => {
+    // Conversations from elsewhere often leave tool_call_id out.
+    const messages = [...asked(call("aaaaaaaa1", "first"), call("bbbbbbbb2", "second")), { role: "tool", content: "1" }];
+    expect(nextToolMessage(messages)).toEqual({ role: "tool", tool_call_id: "bbbbbbbb2", name: "second", content: "" });
+  });
+
+  it("counts by position only the answers that name no call", () => {
+    const messages = [...asked(call(undefined, "first"), call("bbbbbbbb2", "second")), { role: "tool", tool_call_id: "bbbbbbbb2", content: "2" }];
+    expect(nextToolMessage(messages)).toEqual({ role: "tool", name: "first", content: "" });
+  });
+
+  it("reads the name of a call written without a function wrapper", () => {
+    const messages = asked({ id: "aaaaaaaa1", name: "flat", arguments: {} });
+    expect(nextToolMessage(messages)).toEqual({ role: "tool", tool_call_id: "aaaaaaaa1", name: "flat", content: "" });
+  });
+
+  it("looks only at the last assistant turn", () => {
+    const messages = [...asked(call("aaaaaaaa1", "old")), { role: "tool", tool_call_id: "aaaaaaaa1", content: "1" }, ...asked(call("cccccccc3", "new"))];
+    expect(nextToolMessage(messages).name).toBe("new");
+  });
+
+  it("falls back to the sample call when there is nothing to answer", () => {
+    const sample = { role: "tool", tool_call_id: SAMPLE_TOOL_CALL.id, name: "get_weather", content: "" };
+    expect(nextToolMessage([])).toEqual(sample);
+    expect(nextToolMessage([{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello" }])).toEqual(sample);
+    expect(nextToolMessage([...asked(call("aaaaaaaa1", "first")), { role: "tool", tool_call_id: "aaaaaaaa1", content: "1" }])).toEqual(sample);
   });
 });
 
@@ -201,5 +281,70 @@ describe("a switch record read back from storage", () => {
     ]) {
       expect(parseInputsChange(value)).toBeNull();
     }
+  });
+});
+
+describe("the sample a named template is missing", () => {
+  it("is added to the conversation as it is, never swapping an example", () => {
+    expect(sampleFor("tool_use", defaultWorkspace())).toEqual({ patch: { tools: [WEATHER_TOOL] }, what: "a sample tool", field: "tools" });
+    expect(sampleFor("rag", mine())).toEqual({ patch: { documents: [SAMPLE_DOCUMENT] }, what: "a sample document", field: "documents" });
+    expect(sampleFor("tool_use", { ...mine(), tools: [] })).toBeNull();
+    expect(sampleFor("default", defaultWorkspace())).toBeNull();
+  });
+});
+
+describe("a render that failed on an input passed as None", () => {
+  const none = defaultWorkspace();
+  const failures = async (template: string) => {
+    const results = [await python.render(template, { messages: [] }), await hfEngine.render(template, { messages: [] })];
+    return results.map((result) => {
+      if (result.ok) throw new Error(`${template} rendered`);
+      return result;
+    });
+  };
+
+  it("names the input, from either engine's error", async () => {
+    for (const [template, field] of [
+      ["{% for t in tools %}{{ t.name }}{% endfor %}", "tools"],
+      ["{{ documents | length }}", "documents"],
+    ] as const) {
+      for (const failure of await failures(template)) expect(noneInputs(failure, template, none), failure.error).toEqual([field]);
+    }
+  });
+
+  it("names only the input on the failing line when the error has one", async () => {
+    const template = "{% if documents %}{% endif %}\n{% for t in tools %}{% endfor %}";
+    const [jinja2] = await failures(template);
+    expect(jinja2.line).toBe(2);
+    expect(noneInputs(jinja2, template, none)).toEqual(["tools"]);
+    // Without a line, every input the template uses as a list or value; only testing it does not count.
+    expect(noneInputs({ error: jinja2.error }, template, none)).toEqual(["tools"]);
+    expect(noneInputs({ error: jinja2.error }, "{{ documents[0] }}{% for t in render(tools) %}{% endfor %}", none)).toEqual(["tools", "documents"]);
+  });
+
+  it("does not blame tools for a None from elsewhere", async () => {
+    // An assistant turn that only calls tools often has content null; Python drops it, the JS engine iterates it.
+    const template = "{%- if tools %}You can use tools.{%- endif %}\n{%- for m in messages %}{%- for c in m.content %}{{ c.text }}{%- endfor %}{%- endfor %}";
+    const js = await hfEngine.render(template, { messages: [{ role: "assistant", content: null }] });
+    expect(js.ok).toBe(false);
+    if (!js.ok) expect(noneInputs(js, template, none)).toEqual([]);
+    // A None variable on a line that does not use tools, in a template that does.
+    const twoLoops = "{%- for t in tools or [] %}{{ t }}{%- endfor %}\n{%- for k in custom %}{%- endfor %}";
+    const result = await python.render(twoLoops, { messages: [], custom: null });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.line).toBe(2);
+      expect(noneInputs(result, twoLoops, none)).toEqual([]);
+    }
+    // "tools" in a string is text, not code.
+    expect(noneInputs({ error: "'NoneType' object is not iterable" }, "{{ 'Loop over tools | names' }}{% for x in y %}{% endfor %}", none)).toEqual([]);
+  });
+
+  it("names nothing for other errors, or for inputs that are passed", async () => {
+    const template = "{% for t in tools %}{% endfor %}";
+    const [jinja2] = await failures(template);
+    expect(noneInputs(jinja2, template, { ...none, tools: [] })).toEqual([]);
+    expect(noneInputs({ error: "Conversation roles must alternate" }, template, none)).toEqual([]);
+    expect(noneInputs(jinja2, "{% for t in xml_tools %}{% endfor %}", none)).toEqual([]);
   });
 });

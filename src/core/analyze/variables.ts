@@ -43,6 +43,39 @@ export const KNOWN_VARIABLES: Record<string, KnownVariable> = {
   system_message: { kind: "string", description: "A system prompt passed as a keyword instead of a message." },
   model_identity: { kind: "string", description: "gpt-oss: overrides the identity line of the system message." },
   citation_mode: { kind: "string", description: "Command R: how citations are produced.", example: "accurate" },
+  thinking_mode: {
+    kind: "string",
+    description: "Reasoning mode by name: thinking or chat for DeepSeek-V4.1; enabled, disabled or adaptive for MiniMax-M3.",
+    example: "thinking",
+  },
+  response_format: {
+    kind: "json",
+    description: "Asks for structured output: {\"type\": \"json_object\"}, or a JSON schema (Mistral Large 4, Command A+).",
+    example: { type: "json_object" },
+  },
+  tool_definition: {
+    kind: "string",
+    description: "Llama 4: text written before the JSON list of tools.",
+    example: "Call one of these functions when it helps answer the question.\n",
+  },
+  tools_ts_str: {
+    kind: "string",
+    description: "Kimi K2: the tools written as TypeScript declarations, shown instead of their JSON.",
+    example: "namespace functions {\n// Get the current weather for a city.\ntype get_weather = (_: {\n  // City name\n  city: string,\n}) => any;\n}",
+  },
+  preserve_thinking: { kind: "boolean", description: "Keep the reasoning of earlier turns in the prompt (Qwen3.8, Gemma 4, Kimi K2.6, LFM3)." },
+  clear_thinking: { kind: "boolean", description: "GLM-5: leave the reasoning of earlier turns out of the prompt." },
+  truncate_history_thinking: {
+    kind: "boolean",
+    description: "Nemotron 3, Granite 4.2: leave the reasoning of earlier turns out of the prompt (on unless set to false).",
+  },
+  keep_cots: { kind: "boolean", description: "Hermes 4: keep the chains of thought of earlier turns in the prompt." },
+  drop_thinking: { kind: "boolean", description: "DeepSeek-V4.1: leave the reasoning of earlier turns out (on unless set to false; tools turn it off)." },
+  skip_thinking: { kind: "boolean", description: "Command A+: start the reply without a thinking section." },
+  reasoning: { kind: "boolean", description: "Command A+: turns reasoning on or off." },
+  add_vision_id: { kind: "boolean", description: "Qwen-VL: number the images and videos (Picture 1:, Video 1:)." },
+  low_effort: { kind: "boolean", description: "Granite 4.2: ask for brief reasoning on the last user turn." },
+  medium_effort: { kind: "boolean", description: "Nemotron 3 Ultra: ask for efficient reasoning on the last user turn." },
 };
 
 /** Always passed by transformers, so they are never "missing". */
@@ -112,12 +145,46 @@ export function guessVariables(analysis: Analysis): string[] {
   return [...used].filter((name) => !declared.has(name)).sort();
 }
 
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * String literals the template compares a variable against, in the order they
+ * appear: `name == 'x'`, `'x' != name`, `name in ['x', 'y']`, `name not in ('x',)`.
+ * Only the first literal of a list is taken.
+ */
+export function comparedLiterals(name: string, template: string): string[] {
+  const n = `(?<![.\\w])${escapeRegExp(name)}(?!\\w)`;
+  const patterns = [
+    new RegExp(`${n}\\s*(?:==|!=)\\s*(['"])(.*?)\\1`, "g"),
+    new RegExp(`(['"])([^'"\\n]*)\\1\\s*(?:==|!=)\\s*${n}`, "g"),
+    new RegExp(`${n}\\s+(?:not\\s+)?in\\s*[[(]\\s*(['"])(.*?)\\1`, "g"),
+  ];
+  const found = patterns.flatMap((pattern) => [...template.matchAll(pattern)].map((m) => ({ at: m.index, text: m[2] })));
+  return found.sort((a, b) => a.at - b.at).map((f) => f.text).filter((text) => text !== "");
+}
+
+/**
+ * The value the Variables tab sets a variable to. A string the template compares
+ * the variable against comes first, because valid values differ from model to
+ * model (thinking_mode is "chat" for DeepSeek, "enabled" for MiniMax); then the
+ * known example; then an empty value of the right kind.
+ */
+export function variableExample(name: string, template: string): unknown {
+  const kind = variableKind(name, template);
+  if (kind === "boolean") return KNOWN_VARIABLES[name]?.example ?? true;
+  if (kind === "string") {
+    const literal = comparedLiterals(name, template)[0];
+    if (literal !== undefined) return literal;
+  }
+  return KNOWN_VARIABLES[name]?.example ?? (kind === "string" ? "" : null);
+}
+
 /** A sensible input control for a variable, from the known list or from how the template uses it. */
 export function variableKind(name: string, template: string): VariableKind {
   const known = KNOWN_VARIABLES[name];
   if (known) return known.kind;
   if (/_token$/.test(name)) return "string";
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = escapeRegExp(name);
   if (new RegExp(`\\b${escaped}\\s*(==|!=)\\s*['"]|['"]\\s*(==|!=|~|\\+)\\s*${escaped}\\b`).test(template)) return "string";
   if (new RegExp(`\\b(if|elif|and|or|not)\\s+(not\\s+)?${escaped}\\s*(%\\}|-%\\}|and|or|\\))`).test(template)) return "boolean";
   if (new RegExp(`\\b${escaped}\\s+is\\s+(not\\s+)?(true|false|defined)\\b`).test(template)) return "boolean";

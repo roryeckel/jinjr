@@ -76,6 +76,8 @@ export function ExplainPanel() {
   const analysis = useStore((s) => s.analysis);
   const variables = useStore((s) => s.variables);
   const vars = useStore((s) => s.ws.vars);
+  const tools = useStore((s) => s.ws.tools);
+  const documents = useStore((s) => s.ws.documents);
   const known = useStore((s) => s.ws.tokenizer.addedTokens);
   const { source, segments, error } = analysis.lexed;
 
@@ -90,7 +92,9 @@ export function ExplainPanel() {
     for (const seg of segments) c[seg.kind]++;
     return c;
   }, [segments]);
-  const provided = new Set([...Object.keys(vars), ...ALWAYS_PASSED]);
+  // transformers always passes tools and documents, but as None when Inputs has none.
+  const asNone = new Set([...(tools === null ? ["tools"] : []), ...(documents === null ? ["documents"] : [])]);
+  const provided = new Set([...Object.keys(vars), ...ALWAYS_PASSED.filter((name) => !asNone.has(name))]);
   const hasBlocks = analysis.structure.root.some((n) => n.kind === "block");
   const unseen = useUnseen();
 
@@ -106,10 +110,14 @@ export function ExplainPanel() {
           {variables.map((name) => (
             <span
               key={name}
-              title={KNOWN_VARIABLES[name]?.description ?? "A keyword argument you pass to apply_chat_template."}
+              title={
+                asNone.has(name)
+                  ? `Passed as None: no ${name} are set in Inputs → Tools.`
+                  : (KNOWN_VARIABLES[name]?.description ?? "A keyword argument you pass to apply_chat_template.")
+              }
               className={cx(
                 "rounded-md border px-1.5 py-0.5 font-mono text-[11.5px]",
-                provided.has(name) ? "border-line" : "border-dashed border-warn text-warn",
+                provided.has(name) ? "border-line" : asNone.has(name) ? "border-dashed border-faint text-muted" : "border-dashed border-warn text-warn",
               )}
             >
               {name}
@@ -117,8 +125,11 @@ export function ExplainPanel() {
           ))}
           {!variables.length && <span className="text-muted">No inputs at all.</span>}
         </div>
-        {variables.some((n) => !provided.has(n)) && (
-          <p className="mt-1.5 text-[11.5px] text-muted">Dashed names are not set in Inputs, so the template sees them as undefined.</p>
+        {variables.some((n) => !provided.has(n) && !asNone.has(n)) && (
+          <p className="mt-1.5 text-[11.5px] text-muted">Dashed coloured names are not set in Inputs, so the template sees them as undefined.</p>
+        )}
+        {variables.some((n) => asNone.has(n)) && (
+          <p className="mt-1.5 text-[11.5px] text-muted">Dashed grey names are passed as None: none are set in Inputs → Tools.</p>
         )}
       </Section>
 

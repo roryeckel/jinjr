@@ -136,6 +136,108 @@ test("switching to a model's rag template brings documents to read, switching ba
   await expect(output(page)).not.toContainText("Why is the sky blue?");
 });
 
+const LOOP = "{% for m in messages %}<{{ m.role }}>{{ m.content }}{% endfor %}";
+/** A model with a default and a tool_use template, as Hermes 3 ships them. */
+const TOOL_CHAT = [
+  { name: "default", template: LOOP },
+  { name: "tool_use", template: `{% for t in tools %}[tool: {{ t.function.name }}]{% endfor %}${LOOP}` },
+];
+
+/** Answers the Hub's requests for this model with these templates in its tokenizer_config.json. */
+async function mockModel(page: Page, id: string, chatTemplate: unknown) {
+  await page.route(`https://huggingface.co/api/models/${id}**`, (route) =>
+    route.fulfill({
+      json: { id, sha: "abc123", config: { tokenizer_config: { chat_template: chatTemplate } }, siblings: [{ rfilename: "tokenizer_config.json" }] },
+    }),
+  );
+  await page.route(`https://huggingface.co/${id}/resolve/**`, (route) => route.fulfill({ status: 404, body: "Not Found" }));
+}
+
+async function importModel(page: Page, id: string) {
+  await page.locator("header").getByRole("button", { name: "Import" }).click();
+  await page.getByLabel("Model id or URL").fill(id);
+  await page.getByLabel("Model id or URL").press("Enter");
+  await expect(page.getByLabel("Template name")).toHaveValue(id);
+}
+
+test("a model's named templates keep their edits, survive a reload, and explain a missing input", async ({ page }) => {
+  await mockModel(page, "acme/tool-chat", TOOL_CHAT);
+  await importModel(page, "acme/tool-chat");
+  await expect(output(page)).toContainText("<user>Why is the sky blue?");
+  await expect(page.getByLabel("Template name")).toHaveValue("acme/tool-chat");
+
+  // An edit stays with its template; the generated name follows the switch.
+  await setTemplate(page, "EDITED {{ messages | length }}");
+  await expect(output(page)).toHaveText("EDITED 4");
+  await page.getByLabel("Template variant").selectOption("tool_use");
+  await expect(page.getByRole("status")).toContainText("Kept your edits to default");
+  await expect(output(page)).toContainText("[tool: get_weather]");
+  await expect(page.getByLabel("Template name")).toHaveValue("acme/tool-chat (tool_use)");
+
+  // After a reload the variants are still there, edits included.
+  await page.waitForTimeout(800);
+  await page.reload();
+  await expect(page.getByLabel("Template variant")).toHaveValue("tool_use");
+  await page.getByLabel("Template variant").selectOption("default");
+  await expect(output(page)).toHaveText("EDITED 4");
+  await expect(page.getByLabel("Template name")).toHaveValue("acme/tool-chat");
+
+  // Diff against tool_use, which reads tools while none are passed: a sample is added for the comparison.
+  await pythonReady(page);
+  await page.getByRole("tab", { name: "Diff" }).click();
+  await page.getByRole("button", { name: "Other template" }).click();
+  await expect(page.getByTestId("diff-sample-note")).toContainText("No tools are passed");
+  const tools = pane(page, "Tools");
+  // A word diff: the tool line is marked as the other template's own.
+  await expect(tools.locator(".diff-add", { hasText: "get_weather" })).not.toHaveCount(0);
+  await expect(tools).not.toContainText("NoneType");
+
+  // On tool_use with tools turned off, the error says why and offers a sample.
+  await page.getByLabel("Template variant").selectOption("tool_use");
+  await pane(page, "Inputs").getByRole("tab", { name: /^Tools/ }).click();
+  await pane(page, "Inputs").getByText("Pass tools").click();
+  await expect(page.getByRole("alert")).toContainText("no tools are passed");
+  await page.getByRole("tab", { name: "Explain" }).click();
+  await expect(page.locator("section", { hasText: /^Reads/ }).getByTitle(/^Passed as None/)).toHaveText("tools");
+  await page.getByRole("alert").getByRole("button", { name: "Pass a sample tool" }).click();
+  await expect(output(page)).toContainText("[tool: get_weather]");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("an edited template can be compared with itself before the edits", async ({ page }) => {
+  await mockModel(page, "acme/one-chat", LOOP);
+  await importModel(page, "acme/one-chat");
+  await page.getByRole("tab", { name: "Diff" }).click();
+  await expect(page.getByRole("button", { name: "Other template" })).toHaveCount(0);
+  await setTemplate(page, `${LOOP}!`);
+  await page.getByRole("button", { name: "Other template" }).click();
+  const tools = pane(page, "Tools");
+  await expect(tools).toContainText("“default (before your edits)” template");
+  await expect(tools.locator(".diff-del", { hasText: "!" })).toHaveCount(1);
+});
+
+test("opening another model takes back an untouched switch and the last model's flags", async ({ page }) => {
+  await mockModel(page, "acme/tool-chat", TOOL_CHAT);
+  await mockModel(page, "acme/next-chat", TOOL_CHAT);
+  await importModel(page, "acme/tool-chat");
+  // A flag for this model, then a switch that loads the Tools example.
+  await page.getByRole("tab", { name: "Variables" }).click();
+  await page.getByLabel("New variable name").fill("reasoning_effort");
+  await page.getByLabel("New variable name").press("Enter");
+  await expect(page.getByRole("textbox", { name: "reasoning_effort", exact: true })).toBeVisible();
+  await page.getByLabel("Template variant").selectOption("tool_use");
+  await expect(output(page)).toContainText("[tool: get_weather]");
+
+  // The next model opens on default with the starting conversation, as if the switch had not happened.
+  await importModel(page, "acme/next-chat");
+  await expect(page.getByLabel("Template variant")).toHaveValue("default");
+  await expect(output(page)).toContainText("<user>Why is the sky blue?");
+  await page.getByRole("tab", { name: "JSON" }).click();
+  const json = page.getByLabel("Template inputs as JSON");
+  await expect(json).not.toHaveValue(/reasoning_effort|get_weather/);
+  await expect(json).toHaveValue(/"add_generation_prompt": true/);
+});
+
 test("a share link restores the template and inputs", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await setTemplate(page, "{% for m in messages %}{{ m.role | upper }}: {{ m.content }}\n{% endfor %}");

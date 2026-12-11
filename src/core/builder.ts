@@ -168,7 +168,7 @@ export function buildTemplate(input: BuilderOptions): string {
   } else {
     comment("Pull an optional system message off the front of the conversation.");
     open("if messages[0].role == 'system'");
-    emit("{%- set system_message = messages[0].content %}");
+    emit(`{%- set system_message = ${o.contentParts ? "text_of(messages[0].content)" : "messages[0].content"} %}`);
     emit("{%- set loop_messages = messages[1:] %}");
     mid("else");
     emit(`{%- set system_message = ${q(o.defaultSystem)} %}`);
@@ -201,11 +201,22 @@ export function buildTemplate(input: BuilderOptions): string {
     close("endif");
   }
 
+  const alternation = "raise_exception('Conversation roles must alternate user/assistant/user/assistant/…')";
+  if (o.strictAlternation && o.tools) {
+    comment("Tool results, and assistant turns that only call tools, sit outside the user/assistant alternation.");
+    emit("{%- set turns = namespace(count=0) %}");
+  }
   open("for message in loop_messages");
-  if (o.strictAlternation) {
-    const turnRoles = o.tools ? "message.role in ['user', 'assistant']" : "true";
-    open(`if ${turnRoles} and (message.role == 'user') != (loop.index0 % 2 == 0)`);
-    out("raise_exception('Conversation roles must alternate user/assistant/user/assistant/…')");
+  if (o.strictAlternation && o.tools) {
+    open("if message.role == 'user' or (message.role == 'assistant' and not message.tool_calls)");
+    open("if (message.role == 'user') != (turns.count % 2 == 0)");
+    out(alternation);
+    close("endif");
+    emit("{%- set turns.count = turns.count + 1 %}");
+    close("endif");
+  } else if (o.strictAlternation) {
+    open("if (message.role == 'user') != (loop.index0 % 2 == 0)");
+    out(alternation);
     close("endif");
   }
 
@@ -254,7 +265,7 @@ export function buildTemplate(input: BuilderOptions): string {
   if (o.tools) {
     mid("elif message.role == 'tool'");
     out(shape.open("tool"));
-    out(`${q("<tool_response>\n")} + message.content + ${q("\n</tool_response>")}`);
+    out(`${q("<tool_response>\n")} + ${content} + ${q("\n</tool_response>")}`);
     out(shape.close("tool"));
   }
 
