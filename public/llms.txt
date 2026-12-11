@@ -8,6 +8,7 @@ Facts that help when assisting someone who uses it:
 
 - Two engines render every template: real Python Jinja2 (through Pyodide), configured like `transformers.apply_chat_template`, and `@huggingface/jinja`, which transformers.js and the Hugging Face Hub widgets use. Disagreements between them are reported.
 - The page has four panes. Template is the editor. Inputs holds the messages, tools, documents and variables passed to the template. Output is the rendered prompt, with whitespace and special tokens drawn visibly. Tools has seven tabs: Explain, Trace, Matrix, Lints, Diff, Tokens and Run.
+- The Variables tab lists every variable the template reads. Setting one fills in a value the template accepts, taken from the values it compares the variable against when there are any.
 - Pointing at the output highlights the template code that wrote it, and the reverse. Code that did not run with the current inputs is faded.
 - Matrix runs ten kinds of conversation (system prompt, tool calls, reasoning, images and so on) through both engines and shows which work, fail, silently drop content or print the list of content parts as raw data.
 - Lints flag a doubled BOS token, an ignored `add_generation_prompt`, history rewriting that breaks prompt caching, and constructs transformers.js cannot run.

@@ -2,7 +2,7 @@
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { SAMPLE_DOCUMENT, SAMPLE_TOOL_CALL, SCENARIOS, WEATHER_TOOL } from "../core/analyze/scenarios";
-import { ALWAYS_PASSED, KNOWN_VARIABLES, variableKind } from "../core/analyze/variables";
+import { ALWAYS_PASSED, KNOWN_VARIABLES, variableExample, variableKind } from "../core/analyze/variables";
 import { nextToolMessage, scenarioPatch } from "../core/examples";
 import { buildContext, type Message } from "../core/workspace";
 import { useStore } from "../state/store";
@@ -285,7 +285,7 @@ function VariableRow({ name, used }: { name: string; used: boolean }) {
               </Button>
             ))
           ) : !isSet ? (
-            <Button size="sm" onClick={() => setValue(known?.example ?? (kind === "string" ? "" : null))}>
+            <Button size="sm" onClick={() => setValue(variableExample(name, template))}>
               Set
             </Button>
           ) : null}

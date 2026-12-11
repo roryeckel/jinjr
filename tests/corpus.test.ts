@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { judge, SAMPLE_DOCUMENT, SAMPLE_TOOL_CALL, SCENARIOS, WEATHER_TOOL } from "../src/core/analyze/scenarios";
+import { ALWAYS_PASSED, variableExample, variableKind } from "../src/core/analyze/variables";
 import { inputsForTemplate, nextToolMessage } from "../src/core/examples";
 import type { NamedTemplate } from "../src/core/hub";
 import { analyze, tracedRender } from "../src/core/trace";
@@ -251,6 +252,68 @@ describe.skipIf(corpus.length === 0)("real chat templates", () => {
         }
       }
       expect(problems).toEqual([]);
+    });
+  });
+
+  describe("variables", () => {
+    const named = (id: string) => {
+      const entry = corpus.find((e) => id.startsWith(`${e.id}/`));
+      const found = entry?.templates.find((t) => `${entry.id}/${t.name}` === id);
+      if (!entry || !found) throw new Error(`${id} is not in the corpus`);
+      return { template: found.template, tokens: entry.specialTokens };
+    };
+
+    it("do not include a macro's name or parameters", async () => {
+      const own: Record<string, string[]> = {
+        // Macro parameters: visible_text(content), render_content(content, …), joined_text(blocks).
+        "MiniMaxAI/MiniMax-M3/default": ["content"],
+        "Qwen/Qwen3.8-27B/default": ["content"],
+        "zai-org/GLM-4.5/default": ["content"],
+        "deepseek-ai/DeepSeek-V4.1-Flash/default": ["blocks"],
+        // Also macros defined inside {% if tools %}, which Jinja2 cannot prove exist where they are called.
+        "zai-org/GLM-5.3/default": ["content", "tool_to_json", "tool_references_to_response"],
+      };
+      const problems: string[] = [];
+      for (const [id, names] of Object.entries(own)) {
+        const answer = await python.variables(named(id).template);
+        for (const name of names) if (answer.variables?.includes(name)) problems.push(`${id} lists ${name}`);
+      }
+      expect(problems).toEqual([]);
+    });
+
+    it("render with the value the Variables tab offers for them", async () => {
+      // Rules a template sets on the conversation or engine limits, not on the variable's value.
+      const exceptions: Record<string, string> = {
+        // With thinking on, every earlier assistant reply must contain </think>.
+        "NousResearch/Hermes-4.3-36B/default thinking": "both",
+        // builtin_tools is read through the reject filter, which @huggingface/jinja lacks.
+        "meta-llama/Llama-3.1-8B-Instruct/default builtin_tools": "hf",
+        "meta-llama/Llama-3.3-70B-Instruct/default builtin_tools": "hf",
+      };
+      const problems: string[] = [];
+      let checked = 0;
+      for (const entry of corpus) {
+        for (const { name, template } of entry.templates) {
+          const base = { ...entry.specialTokens, ...buildContext(defaultWorkspace()) };
+          const read = ((await python.variables(template)).variables ?? []).filter((v) => !ALWAYS_PASSED.includes(v) && !/_token$/.test(v));
+          for (const [engine, render] of [["jinja2", python.render], ["hf", hfEngine.render]] as const) {
+            if (!(await render(template, base)).ok) continue;
+            for (const variable of read) {
+              const skip = exceptions[`${entry.id}/${name} ${variable}`];
+              if (skip === "both" || skip === engine) continue;
+              // The boolean buttons offer true and false; Set offers variableExample.
+              const values = variableKind(variable, template) === "boolean" ? [true, false] : [variableExample(variable, template)];
+              for (const value of values) {
+                checked++;
+                const result = await render(template, { ...base, [variable]: value });
+                if (!result.ok) problems.push(`${entry.id}/${name} (${engine}) ${variable}=${JSON.stringify(value)}: ${result.error}`);
+              }
+            }
+          }
+        }
+      }
+      expect(problems).toEqual([]);
+      expect(checked).toBeGreaterThan(100);
     });
   });
 });

@@ -13,7 +13,7 @@ It is a static site. There is no server: templates render in your browser.
 **Render**
 
 - Two engines side by side: real Python Jinja2 (through Pyodide), configured exactly like `transformers.apply_chat_template`, and `@huggingface/jinja`, which transformers.js and the Hub widgets use. Any disagreement between them is reported.
-- Inputs as a form or as JSON: messages (including content parts, tool calls, reasoning), tools, documents, and every variable the template reads (`add_generation_prompt`, `enable_thinking`, `bos_token`, ...), detected automatically.
+- Inputs as a form or as JSON: messages (including content parts, tool calls, reasoning), tools, documents, and every variable the template reads (`add_generation_prompt`, `enable_thinking`, `bos_token`, ...), detected automatically. Setting a variable fills in a value of the right kind that the template accepts: one it compares the variable against, such as `thinking_mode` "chat" for DeepSeek but "enabled" for MiniMax.
 - `continue_final_message` is emulated the way transformers does it.
 
 **Understand**
@@ -107,7 +107,7 @@ The first `dev` or `build` copies the Pyodide runtime into `public/pyodide`, so 
 
 ```
 src/core/        Lexer, whitespace rules, instrumentation, trace decoding, analysis. No UI code.
-src/engines/     The two engines, their Web Workers and the transformers-equivalent environment.
+src/engines/     The two engines, their Web Workers, the transformers-equivalent environment and the variable analysis.
 src/state/       Store and render loop.
 src/ui/          React interface.
 src/lessons/     Guided lessons.
