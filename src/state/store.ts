@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { PrefixReport } from "../core/analyze/prefix";
-import { inputsForTemplate, parseInputsChange, type InputsChange } from "../core/examples";
+import { inputsForTemplate, parseInputsChange, sameConversation, type InputsChange } from "../core/examples";
 import { decodeShare } from "../core/share";
 import { analyze, type Analysis, type TracedRender } from "../core/trace";
 import { defaultWorkspace, fromShared, toShared, type SharedWorkspace, type Workspace } from "../core/workspace";
@@ -104,9 +104,7 @@ const DEFAULT_SETTINGS: Settings = {
 
 /** By value: the JSON tab writes new arrays even when only a variable was edited. */
 const conversationChanged = (a: Workspace, b: Workspace) =>
-  (["messages", "tools", "documents"] as const).some(
-    (field) => a[field] !== b[field] && JSON.stringify(a[field]) !== JSON.stringify(b[field]),
-  );
+  (a.messages !== b.messages || a.tools !== b.tools || a.documents !== b.documents) && !sameConversation(a, b);
 
 function readJson<T>(key: string): T | null {
   try {

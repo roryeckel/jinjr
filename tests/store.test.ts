@@ -4,32 +4,20 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WEATHER_TOOL } from "../src/core/analyze/scenarios";
-import type { TemplateBundle } from "../src/core/hub";
-import { defaultWorkspace, workspaceFromBundle, type Workspace } from "../src/core/workspace";
+import { encodeShare } from "../src/core/share";
+import { defaultWorkspace, toShared, workspaceFromBundle, type Workspace } from "../src/core/workspace";
+import { modelBundle } from "./helpers/bundle";
 
 const storage = new Map<string, string>();
+const location = { hash: "", pathname: "/", search: "" };
 Object.assign(globalThis, {
-  location: { hash: "", pathname: "/", search: "" },
+  location,
   history: { replaceState() {} },
   localStorage: {
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => void storage.set(key, value),
     removeItem: (key: string) => void storage.delete(key),
   },
-});
-
-const bundle = (repo: string): TemplateBundle => ({
-  repo,
-  templates: [
-    { name: "default", template: "{{ messages }}", origin: "tokenizer_config.json" },
-    { name: "tool_use", template: "{{ tools }}{{ messages }}", origin: "tokenizer_config.json" },
-    { name: "rag", template: "{{ documents }}{{ messages }}", origin: "tokenizer_config.json" },
-  ],
-  specialTokens: {},
-  addBosToken: null,
-  addedTokens: [],
-  hasTokenizerJson: false,
-  notes: [],
 });
 
 type Store = typeof import("../src/state/store").useStore;
@@ -45,7 +33,7 @@ async function load(): Promise<Store> {
 const saved = () => vi.advanceTimersByTime(1000);
 
 const conversation = ({ messages, tools, documents }: Workspace) => ({ messages, tools, documents });
-const open = (repo = "acme/model") => store.getState().replaceWs(workspaceFromBundle(bundle(repo), store.getState().ws));
+const open = (repo = "acme/model") => store.getState().replaceWs(workspaceFromBundle(modelBundle(repo), store.getState().ws));
 const ws = () => store.getState().ws;
 const STARTING = conversation(defaultWorkspace());
 
@@ -97,6 +85,18 @@ describe("switching between named templates", () => {
     expect(conversation(ws())).toEqual(STARTING);
   });
 
+  it("undoes a switch only from the template it switched to", () => {
+    // Switch to rag, then open another model, which opens on default.
+    open();
+    store.getState().switchTemplate("rag");
+    open("acme/other");
+    expect(ws().source?.templateName).toBe("default");
+    store.getState().switchTemplate("tool_use");
+    expect(store.getState().toast).toBe("Loaded the Tool definitions example for the tool_use template");
+    store.getState().switchTemplate("default");
+    expect(ws().documents).not.toBeNull();
+  });
+
   it("forgets the switch when a model is loaded during a lesson, keeping the lesson's conversation", () => {
     // The switch adds only the sample tool to a conversation the user wrote.
     open();
@@ -125,10 +125,25 @@ describe("after a reload", () => {
       store = await load();
       expect(store.getState().templateSwitch?.to).toBe(name);
       open();
-      expect(ws().source?.templateName).toBe(name);
+      // transformers' choice: tool_use because tools are passed, default otherwise.
+      expect(ws().source?.templateName).toBe(name === "tool_use" ? "tool_use" : "default");
+      if (name === "rag") store.getState().switchTemplate("rag");
       store.getState().switchTemplate("default");
       expect(conversation(ws())).toEqual(STARTING);
     }
+  });
+
+  it("starts without a switch when opened from a share link", async () => {
+    open();
+    store.getState().switchTemplate("tool_use");
+    saved();
+    location.hash = encodeShare(toShared(ws()));
+    try {
+      store = await load();
+    } finally {
+      location.hash = "";
+    }
+    expect(store.getState().templateSwitch).toBeNull();
   });
 
   it("ignores a damaged record", async () => {

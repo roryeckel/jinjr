@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { SAMPLE_DOCUMENT, SCENARIOS, WEATHER_TOOL } from "../src/core/analyze/scenarios";
 import { inputsForTemplate, isExampleInputs, parseInputsChange, scenarioPatch, type InputsChange } from "../src/core/examples";
-import type { TemplateBundle } from "../src/core/hub";
 import { defaultWorkspace, workspaceFromBundle, type Workspace } from "../src/core/workspace";
+import { modelBundle } from "./helpers/bundle";
 
 const scenario = (id: string) => SCENARIOS.find((s) => s.id === id)!;
 /** A workspace holding an example, loaded the way the Examples menu does. */
@@ -10,19 +10,7 @@ const example = (id: string, ws: Workspace = defaultWorkspace()): Workspace => (
 const conversation = ({ messages, tools, documents }: Workspace) => ({ messages, tools, documents });
 const mine = (ws: Workspace = defaultWorkspace()): Workspace => ({ ...ws, messages: [{ role: "user", content: "mine" }] });
 
-/** A model with a default and a tool_use template, as the Library or the Import dialog loads it. */
-const BUNDLE: TemplateBundle = {
-  repo: "acme/two-templates",
-  templates: [
-    { name: "default", template: "{{ messages }}", origin: "tokenizer_config.json" },
-    { name: "tool_use", template: "{{ tools }}{{ messages }}", origin: "tokenizer_config.json" },
-  ],
-  specialTokens: {},
-  addBosToken: null,
-  addedTokens: [],
-  hasTokenizerJson: false,
-  notes: [],
-};
+const BUNDLE = modelBundle();
 
 /** Switches template the way the header does, carrying the last switch along. */
 function switchTo(names: string[], start: Workspace, from = start.source?.templateName ?? "default", last: InputsChange | null = null) {
@@ -97,7 +85,8 @@ describe("switching away from a named template", () => {
     const ws = defaultWorkspace();
     const { ws: onRag, notes } = switchTo(["tool_use", "rag"], ws);
     expect(conversation(onRag)).toEqual(conversation(example("documents")));
-    expect(notes[1]).toBe("Restored the inputs from before you switched to tool_use and loaded the Documents (RAG) example for the rag template");
+    // The Tools example is put back and at once replaced, so only the replacement is announced.
+    expect(notes[1]).toBe("Loaded the Documents (RAG) example for the rag template");
     expect(conversation(switchTo(["tool_use", "rag", "default"], ws).ws)).toEqual(conversation(ws));
   });
 
@@ -170,6 +159,16 @@ describe("switching away from a named template", () => {
     expect(last?.applied).toEqual({});
   });
 
+  it("can still be undone after switching back to the template it was for", () => {
+    // Switch to rag, open another model and then this one again: it opens on default.
+    const { ws: onRag, last } = switchTo(["rag"], workspaceFromBundle(BUNDLE, defaultWorkspace()));
+    const reopened = workspaceFromBundle(BUNDLE, workspaceFromBundle(modelBundle("acme/other"), onRag));
+    expect(reopened.source?.templateName).toBe("default");
+    const { ws: back, notes } = switchTo(["rag", "default"], reopened, "default", last);
+    expect(notes).toEqual([null, "Restored the inputs from before you switched to rag"]);
+    expect(conversation(back)).toEqual(conversation(defaultWorkspace()));
+  });
+
   it("never changes variables", () => {
     const ws = { ...defaultWorkspace(), vars: { add_generation_prompt: false, bos_token: "<s>" } };
     for (const names of [["tool_use"], ["rag"], ["tool_use", "rag", "default"]]) {
@@ -196,6 +195,7 @@ describe("a switch record read back from storage", () => {
       { to: "tool_use", applied: { messages }, previous: { messages: ["not a message"] } },
       { to: "tool_use", applied: { template: "x" }, previous: { template: "y" } },
       { to: "tool_use", applied: { vars: {} }, previous: { vars: {} } },
+      { to: "tool_use", applied: { siblings: [] }, previous: { siblings: [] } },
       { to: "tool_use", applied: { tools: [] }, previous: {} },
       { to: "tool_use", applied: { tools: {} }, previous: { tools: null } },
     ]) {

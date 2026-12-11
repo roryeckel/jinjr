@@ -10,7 +10,7 @@ type Inputs = Pick<Workspace, "messages" | "tools" | "documents" | "vars">;
 /** The inputs a scenario sets. Other variables the user set are kept; add_generation_prompt is the scenario's. */
 export function scenarioPatch(scenario: Scenario, vars: Record<string, unknown>): Inputs {
   const { messages, tools, documents, ...scenarioVars } = scenario.context;
-  const kept = Object.fromEntries(Object.entries(vars).filter(([key]) => key !== "add_generation_prompt"));
+  const kept = Object.fromEntries(Object.entries(vars).filter(([variable]) => variable !== "add_generation_prompt"));
   return {
     messages: messages as Message[],
     tools: (tools as unknown[] | undefined) ?? null,
@@ -28,6 +28,9 @@ const conversationOf = (scenario: Scenario): Conversation => {
 };
 
 const key = (inputs: Conversation) => JSON.stringify([inputs.messages, inputs.tools, inputs.documents]);
+
+/** Whether two conversations hold the same messages, tools and documents. */
+export const sameConversation = (a: Conversation, b: Conversation) => key(a) === key(b);
 
 /** True while the conversation is still the starting sample or one of the examples, unedited. */
 export function isExampleInputs(ws: Conversation): boolean {
@@ -101,7 +104,9 @@ function fitFor(name: string, ws: Conversation): { patch: Partial<Conversation>;
  *    is swapped for the matching one, and a conversation the user wrote gets
  *    only the missing input.
  *
- * `change` is what to pass as `last` on the next switch.
+ * `change` is what to pass as `last` on the next switch. Switching back to the
+ * template an untouched switch was for (after opening the model again, say)
+ * keeps that switch, so it can still be undone.
  */
 export function inputsForTemplate(
   name: string,
@@ -109,22 +114,26 @@ export function inputsForTemplate(
   last: InputsChange | null = null,
   from?: string,
 ): { patch: Partial<Conversation>; note: string | null; change: InputsChange } {
-  const intact =
-    last !== null &&
-    last.to === from &&
-    (Object.keys(last.applied) as (keyof Conversation)[]).every((field) => same(ws[field], last.applied[field]));
-  const restore = intact ? last.previous : {};
+  const untouched =
+    last !== null && (Object.keys(last.applied) as (keyof Conversation)[]).every((field) => same(ws[field], last.applied[field]));
+  const undone = untouched && last.to === from ? last : null;
+  const restore = undone?.previous ?? {};
   const base = { ...ws, ...restore };
   const fit = fitFor(name, base);
   const applied = fit?.patch ?? {};
-  const restored = intact && Object.keys(restore).length ? `Restored the inputs from before you switched to ${last.to}` : null;
+  // Say what was put back, unless what this template needs replaces all of it.
+  const restored =
+    undone && Object.keys(restore).some((field) => !(field in applied)) ? `Restored the inputs from before you switched to ${undone.to}` : null;
   return {
     patch: { ...restore, ...applied },
     note: restored && fit ? `${restored} and ${fit.note[0].toLowerCase()}${fit.note.slice(1)}` : (fit?.note ?? restored),
-    change: {
-      to: name,
-      applied,
-      previous: Object.fromEntries((Object.keys(applied) as (keyof Conversation)[]).map((field) => [field, base[field]])),
-    },
+    change:
+      !fit && untouched && last.to === name
+        ? last
+        : {
+            to: name,
+            applied,
+            previous: Object.fromEntries((Object.keys(applied) as (keyof Conversation)[]).map((field) => [field, base[field]])),
+          },
   };
 }

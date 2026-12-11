@@ -112,6 +112,7 @@ test("switching to a model's rag template brings documents to read, switching ba
   await page.getByLabel("Template variant").selectOption("rag");
   await expect(page.getByText("Loaded the Documents (RAG) example for the rag template")).toBeVisible();
   await expect(output(page)).toContainText("[doc: Clear skies all week in Lisbon.]<user>What's the weather in Lisbon?");
+  await pythonReady(page);
   await expect(page.getByRole("alert")).toHaveCount(0);
 
   // Untouched since, so switching back puts the starting sample back.
