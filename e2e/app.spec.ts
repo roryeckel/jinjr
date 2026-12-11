@@ -83,6 +83,44 @@ test("imports a template from the Hugging Face Hub", async ({ page }) => {
   await expect(page.getByLabel("Template name")).toHaveValue("acme/tiny-chat");
 });
 
+test("switching to a model's rag template brings documents to read, and switching back takes them away", async ({ page }) => {
+  const loop = "{% for m in messages %}<{{ m.role }}>{{ m.content }}{% endfor %}";
+  await page.route("https://huggingface.co/api/models/acme/rag-chat**", (route) =>
+    route.fulfill({
+      json: {
+        id: "acme/rag-chat",
+        sha: "abc123",
+        config: {
+          tokenizer_config: {
+            chat_template: [
+              { name: "default", template: loop },
+              { name: "rag", template: `{% for d in documents %}[doc: {{ d.text }}]{% endfor %}${loop}` },
+            ],
+          },
+        },
+        siblings: [{ rfilename: "tokenizer_config.json" }],
+      },
+    }),
+  );
+  await page.route("https://huggingface.co/acme/rag-chat/resolve/**", (route) => route.fulfill({ status: 404, body: "Not Found" }));
+  await page.locator("header").getByRole("button", { name: "Import" }).click();
+  await page.getByLabel("Model id or URL").fill("acme/rag-chat");
+  await page.getByLabel("Model id or URL").press("Enter");
+  await expect(output(page)).toContainText("<user>Why is the sky blue?");
+
+  // The conversation is still the starting sample, so the matching example replaces it.
+  await page.getByLabel("Template variant").selectOption("rag");
+  await expect(page.getByText("Loaded the Documents (RAG) example for the rag template")).toBeVisible();
+  await expect(output(page)).toContainText("[doc: Clear skies all week in Lisbon.]<user>What's the weather in Lisbon?");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  // Untouched since, so switching back puts the starting sample back.
+  await page.getByLabel("Template variant").selectOption("default");
+  await expect(page.getByText("Put back the inputs from before the last template switch")).toBeVisible();
+  await expect(output(page)).toContainText("<user>Why is the sky blue?");
+  await expect(output(page)).not.toContainText("Lisbon");
+});
+
 test("a share link restores the template and inputs", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await setTemplate(page, "{% for m in messages %}{{ m.role | upper }}: {{ m.content }}\n{% endfor %}");

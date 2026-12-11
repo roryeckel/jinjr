@@ -36,6 +36,7 @@ It is a static site. There is no server: templates render in your browser.
 
 - Start from a real model: the Library lists 28 models whose templates are worth reading, from Zephyr to Nemotron 3 Ultra, in one folder per family. Each template is downloaded from the Hub when you click it.
 - Import from the Hugging Face Hub by model id (named templates, `chat_template.jinja`, GGUF files), from a file (`.jinja`, `tokenizer_config.json`, `.gguf`, ...), or by pasting.
+- Switch between a model's named templates in the header. Picking `rag` or `tool_use` passes a sample document or tool if none is set, and swaps an unedited example conversation for the matching one. Switching away puts the earlier inputs back, unless you have edited them since, and takes away a sample tool or document that is still unchanged.
 - A builder that writes a clean, commented template from a few choices (ChatML, header tokens, `[INST]` blocks or turn markers; system prompt, tools, reasoning, BOS).
 - Save templates in the browser, export as `.jinja`, `chat_template.json`, a patched `tokenizer_config.json` or a Python snippet, and share a link that carries the template and inputs in the URL.
 - Eight guided lessons, from the messages loop to tool calls and the generation mask.

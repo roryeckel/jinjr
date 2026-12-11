@@ -1,5 +1,6 @@
 import { BookOpen, ChevronDown, FolderOpen, GraduationCap, Link2, Save, Settings as SettingsIcon, Upload, Wand2 } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
+import { inputsForTemplate } from "../core/examples";
 import { encodeShare } from "../core/share";
 import { toShared } from "../core/workspace";
 import { useStore, type LeftTab, type SideTab } from "../state/store";
@@ -140,12 +141,17 @@ function Header() {
       {siblings.length > 1 && (
         <select
           aria-label="Template variant"
-          title="This model ships several templates. transformers uses tool_use when tools are passed, otherwise default."
+          title="This model ships several templates. transformers uses tool_use when tools are passed, otherwise default. Picking rag or tool_use passes a sample of the input it reads; switching back puts the inputs back if you have not edited them."
           className="h-7 rounded-md border border-line bg-panel px-1 text-[12px]"
           value={source?.templateName}
           onChange={(event) => {
             const next = siblings.find((t) => t.name === event.target.value);
-            if (next) patchWs({ template: next.template, source: { ...source, templateName: next.name, origin: next.origin } });
+            if (!next) return;
+            const { ws, templateSwitch } = useStore.getState();
+            const fit = inputsForTemplate(next.name, ws, templateSwitch, source?.templateName);
+            useStore.setState({ templateSwitch: fit?.change ?? null });
+            patchWs({ template: next.template, source: { ...source, templateName: next.name, origin: next.origin }, ...fit?.patch });
+            if (fit) notify(fit.note);
           }}
         >
           {siblings.map((t) => <option key={t.name}>{t.name}</option>)}

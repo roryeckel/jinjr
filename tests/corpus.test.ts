@@ -6,8 +6,10 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { SCENARIOS } from "../src/core/analyze/scenarios";
+import { SAMPLE_DOCUMENT, SCENARIOS } from "../src/core/analyze/scenarios";
+import { inputsForTemplate } from "../src/core/examples";
 import type { NamedTemplate } from "../src/core/hub";
+import { buildContext, defaultWorkspace } from "../src/core/workspace";
 import { analyze, tracedRender } from "../src/core/trace";
 import { createPythonEngine, hfEngine } from "./helpers/engines";
 
@@ -87,6 +89,44 @@ describe.skipIf(corpus.length === 0)("real chat templates", () => {
       }
     }
     console.log(`hf: ${agree} renders agree with Jinja2 (${traced} traced), ${differ} differ`);
+    expect(problems).toEqual([]);
+  });
+
+  it("print the sample document's text on both engines", async () => {
+    // The sample must carry every field these templates read: Granite 3.3 reads doc_id.
+    // tools is [] because Command A+ loops over tools whenever documents are passed.
+    const problems: string[] = [];
+    let checked = 0;
+    for (const entry of corpus) {
+      for (const { name, template } of entry.templates) {
+        if (!/\bdocuments\b/.test(template)) continue;
+        checked++;
+        const context = { ...entry.specialTokens, messages: [{ role: "user", content: "Hi" }], documents: [SAMPLE_DOCUMENT], tools: [], add_generation_prompt: true };
+        for (const [engine, render] of [["jinja2", python.render], ["hf", hfEngine.render]] as const) {
+          const result = await render(template, context);
+          if (!result.ok) problems.push(`${entry.id}/${name} (${engine}): ${result.error}`);
+          else if (!result.output.includes(SAMPLE_DOCUMENT.text)) problems.push(`${entry.id}/${name} (${engine}): text missing`);
+        }
+      }
+    }
+    expect(problems).toEqual([]);
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  it("render on both engines with the inputs picked for their name", async () => {
+    // Switching to a named template from the starting sample, as the header's menu does.
+    const problems: string[] = [];
+    for (const entry of corpus) {
+      if (entry.templates.length < 2) continue;
+      for (const { name, template } of entry.templates) {
+        const ws = defaultWorkspace();
+        const context = { ...entry.specialTokens, ...buildContext({ ...ws, ...inputsForTemplate(name, ws)?.patch }) };
+        for (const [engine, render] of [["jinja2", python.render], ["hf", hfEngine.render]] as const) {
+          const result = await render(template, context);
+          if (!result.ok) problems.push(`${entry.id}/${name} (${engine}): ${result.error}`);
+        }
+      }
+    }
     expect(problems).toEqual([]);
   });
 });

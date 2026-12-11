@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { PrefixReport } from "../core/analyze/prefix";
+import type { InputsChange } from "../core/examples";
 import { decodeShare } from "../core/share";
 import { analyze, type Analysis, type TracedRender } from "../core/trace";
 import { defaultWorkspace, fromShared, toShared, type SharedWorkspace, type Workspace } from "../core/workspace";
@@ -62,6 +63,8 @@ interface State extends Settings {
   lessonBackup: Workspace | null;
   /** The saved template the workspace was opened from or last saved as: the one Save updates. */
   savedId: string | null;
+  /** Inputs the last switch between a model's named templates set, to put back on switching away. */
+  templateSwitch: InputsChange | null;
 
   patchWs(patch: Partial<Workspace>): void;
   /**
@@ -140,6 +143,7 @@ export const useStore = create<State>((set, get) => {
     toast: null,
     lessonId: null,
     lessonBackup: null,
+    templateSwitch: null,
     savedId,
 
     patchWs: (patch) => {
@@ -152,6 +156,7 @@ export const useStore = create<State>((set, get) => {
     replaceWs: (next, options) =>
       set({
         ws: next,
+        templateSwitch: null,
         analysis: analyze(next.template),
         results: {},
         resultTemplate: {},
