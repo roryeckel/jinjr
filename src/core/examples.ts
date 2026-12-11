@@ -7,18 +7,26 @@ import { defaultWorkspace, isRecord, type Message, type Workspace } from "./work
 
 /**
  * The tool message "Add tool" appends: the answer to the first call of the last
- * assistant message that no tool message after it answers yet. Answers are
- * matched to calls by tool_call_id, or by position when the calls have no ids.
+ * assistant message that no tool message after it answers yet. An answer whose
+ * tool_call_id names a call answers that call; the others answer the remaining
+ * calls in order.
  * With no call to answer it falls back to the sample call's id and name.
  */
 export function nextToolMessage(messages: Message[]): Message {
   const at = messages.findLastIndex((message) => message.role === "assistant");
   const calls = at === -1 || !Array.isArray(messages[at].tool_calls) ? [] : (messages[at].tool_calls as unknown[]).filter(isRecord);
   const answers = messages.slice(at + 1).filter((message) => message.role === "tool");
-  const answered = new Set(answers.map((message) => message.tool_call_id).filter((id) => typeof id === "string"));
-  const open = calls.find((call, i) => (typeof call.id === "string" ? !answered.has(call.id) : i >= answers.length));
+  const ids = new Set(calls.map((call) => call.id).filter((id) => typeof id === "string"));
+  const answeredById = new Set(answers.map((message) => message.tool_call_id).filter((id) => typeof id === "string" && ids.has(id)));
+  // Answers that name no call answer the calls not answered by id, in order.
+  let byPosition = answers.filter((message) => !answeredById.has(message.tool_call_id)).length;
+  const open = calls.find((call) => {
+    if (answeredById.has(call.id)) return false;
+    return byPosition-- <= 0;
+  });
   if (!open) return { role: "tool", tool_call_id: SAMPLE_TOOL_CALL.id, name: SAMPLE_TOOL_CALL.function.name, content: "" };
-  const name = isRecord(open.function) && typeof open.function.name === "string" ? open.function.name : undefined;
+  // {function: {name}} as in OpenAI's format, or a flat {name} that some templates also accept.
+  const name = isRecord(open.function) && typeof open.function.name === "string" ? open.function.name : typeof open.name === "string" ? open.name : undefined;
   return {
     role: "tool",
     ...(typeof open.id === "string" ? { tool_call_id: open.id } : {}),
@@ -134,18 +142,27 @@ export const switchUntouched = (last: InputsChange, ws: Conversation) =>
 export const SAMPLE_INPUTS = { tools: WEATHER_TOOL, documents: SAMPLE_DOCUMENT } as const;
 
 /**
+ * The code in a piece of template: what is inside {{ }} and {% %}, with string
+ * literals emptied, so that text such as "You can use tools." is not taken for code.
+ */
+const codeOf = (template: string) =>
+  [...template.matchAll(/\{[{%]([\s\S]*?)[}%]\}/g)].map((m) => m[1].replace(/(['"])(?:\\.|(?!\1)[^\\\n])*\1/g, "''")).join("\n");
+
+/** Whether the template uses the input as a list or a value: looped over, filtered, indexed, read or passed on, not only tested. */
+const usesInput = (field: string, template: string) =>
+  new RegExp(`\\bin\\s+${field}\\b|\\b${field}\\s*[|[.]|[(,]\\s*${field}\\s*[),]`).test(codeOf(template));
+
+/**
  * The inputs a failed render was missing: tools or documents the template uses
  * as a list while none are passed, so it got None. Both engines name the None
- * in their message ("'NoneType' object is not iterable", "got NullValue"). When
- * the error has a line and that line names one of the inputs, only it is given.
+ * in their message ("'NoneType' object is not iterable", "got NullValue").
+ * When the error has a line, the input must be used on that line; otherwise a
+ * None from elsewhere (a message's content, a variable) would be blamed on it.
  */
 export function noneInputs(failure: { error: string; line?: number }, template: string, ws: Conversation): ("tools" | "documents")[] {
   if (!/NoneType|NullValue/.test(failure.error)) return [];
-  const named = (text: string) => (["tools", "documents"] as const).filter((field) => new RegExp(`\\b${field}\\b`).test(text));
-  const candidates = named(template).filter((field) => ws[field] === null);
   const line = failure.line ? template.split("\n")[failure.line - 1] : undefined;
-  const onLine = line === undefined ? [] : named(line).filter((field) => candidates.includes(field));
-  return onLine.length ? onLine : candidates;
+  return (["tools", "documents"] as const).filter((field) => ws[field] === null && usesInput(field, line ?? template));
 }
 
 /**
@@ -161,8 +178,9 @@ export function noneInputs(failure: { error: string; line?: number }, template: 
  *    only the missing input.
  *
  * `change` is what to pass as `last` on the next switch. Only the last switch is
- * remembered. Switching back to the template an untouched switch was for (after
- * opening the model again, say) keeps that switch, so it can still be undone.
+ * remembered. Switching back to the template an untouched switch was for keeps
+ * that switch, so it can still be undone. (Opening a model undoes and forgets it
+ * first: see the store's `openBundle`.)
  */
 export function inputsForTemplate(
   name: string,

@@ -71,7 +71,12 @@ export function DiffPanel() {
   /** The renders compared in "Other template" mode, kept with the template they belong to. */
   const [templateRenders, setTemplateRenders] = useState<{ template: string; other: RenderResult; current: RenderResult | null }>();
   const current = ws.source?.templateName;
-  const siblings = ws.siblings.filter((t) => (current !== undefined ? t.name !== current : t.template !== ws.template));
+  const currentEntry = ws.siblings.find((t) => t.name === current);
+  const siblings = [
+    ...ws.siblings.filter((t) => (current !== undefined ? t.name !== current : t.template !== ws.template)),
+    // The template as it was before the edits in the editor, to see what they change.
+    ...(currentEntry && currentEntry.template !== ws.template ? [{ ...currentEntry, name: `${currentEntry.name} (before your edits)` }] : []),
+  ];
   const reference = results.jinja2 ?? results.hf;
   const otherTemplate = siblings.find((t) => t.name === other) ?? siblings[0];
   // The input the other template reads and none is passed for: a sample is added, as a switch would, for both sides.
@@ -99,7 +104,7 @@ export function DiffPanel() {
     { id: "engines", label: "Python vs JS", hint: "The same template and inputs in both engines." },
     { id: "generation", label: "Generation prompt", hint: "What add_generation_prompt adds or changes." },
     { id: "prefix", label: "Across turns", hint: "What the model saw and wrote at an earlier turn against the full conversation." },
-    ...(siblings.length ? [{ id: "template" as const, label: "Other template", hint: "Another template from the same model." }] : []),
+    ...(siblings.length ? [{ id: "template" as const, label: "Other template", hint: "Another template from the same model, or this one before your edits." }] : []),
   ];
   const broken = prefix?.checks.find((c) => !c.stable) ?? prefix?.checks[prefix.checks.length - 1];
   const genOn = ws.vars.add_generation_prompt ? reference : (flipped ?? undefined);

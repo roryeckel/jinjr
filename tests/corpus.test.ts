@@ -165,22 +165,28 @@ describe.skipIf(corpus.length === 0)("real chat templates", () => {
       expect(problems).toEqual([]);
     });
 
-    it("include a tool reply from the Messages tab that renders wherever the tool-call example does", async () => {
-      // As built in the Messages tab: an assistant turn given the sample tool_calls, then "Add tool".
-      const messages: Message[] = [{ role: "user", content: "What's the weather in Lisbon?" }, { role: "assistant", content: "", tool_calls: [SAMPLE_TOOL_CALL] }];
+    it("include a tool reply from the Messages tab that answers the call it follows", async () => {
+      // As built in the Messages tab: an assistant turn with a call (not the sample: a reply that
+      // fell back to the sample's id would then show), then "Add tool".
+      const call = { id: "Xy7Kp2Qr9", type: "function", function: { name: "get_weather", arguments: { city: "Lisboa" } } };
+      const messages: Message[] = [{ role: "user", content: "What's the weather in Lisbon?" }, { role: "assistant", content: "", tool_calls: [call] }];
       messages.push({ ...nextToolMessage(messages), content: '{"temp_c": 24}' });
       const problems: string[] = [];
-      const checked = new Set<string>();
+      const printing = new Set<string>();
       for (const { id, template, tokens } of templates()) {
         for (const [engine, render] of engines) {
           if (!(await render(template, { ...tokens, ...scenario("tool_call").context })).ok) continue;
-          checked.add(id);
           const result = await render(template, { ...tokens, messages, tools: [WEATHER_TOOL], add_generation_prompt: true });
           if (!result.ok) problems.push(`${id} (${engine}): ${result.error}`);
+          else if (result.output.includes(call.id)) {
+            // Templates that print ids (Mistral, Kimi, Falcon) show which call the reply answers.
+            printing.add(id);
+            if (result.output.includes(SAMPLE_TOOL_CALL.id)) problems.push(`${id} (${engine}): the reply answers the sample call`);
+          }
         }
       }
       expect(problems).toEqual([]);
-      expect(checked).toContain("mistralai/Mistral-7B-Instruct-v0.3/default");
+      expect(printing).toContain("mistralai/Mistral-7B-Instruct-v0.3/default");
     });
 
     it("judge a tool call the template never prints as dropped", async () => {

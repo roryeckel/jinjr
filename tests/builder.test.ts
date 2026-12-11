@@ -15,13 +15,25 @@ const call = (id: string, city: string) => ({ id, type: "function", function: { 
  * Matrix's scenarios, which may fail, these must succeed on both engines and
  * show every text they hold.
  */
-const MUST_RENDER: { id: string; applies(o: BuilderOptions): boolean; context(o: BuilderOptions): Record<string, unknown>; texts: string[] }[] = [
+const system = (o: BuilderOptions) => (o.system === "reject" ? [] : [{ role: "system", content: parts("Answer in one word.") }]);
+const systemText = (o: BuilderOptions) => (o.system === "reject" ? [] : ["Answer in one word."]);
+
+const MUST_RENDER: { id: string; applies(o: BuilderOptions): boolean; context(o: BuilderOptions): Record<string, unknown>; texts(o: BuilderOptions): string[] }[] = [
+  {
+    id: "every message as content parts, without tools",
+    applies: (o) => o.contentParts && !o.tools,
+    context: (o) => ({
+      messages: [...system(o), { role: "user", content: parts("Weather in Lisbon?") }, { role: "assistant", content: parts("Sunny.") }, { role: "user", content: parts("Thanks") }],
+      add_generation_prompt: true,
+    }),
+    texts: (o) => [...systemText(o), "Weather in Lisbon?", "Sunny.", "Thanks"],
+  },
   {
     id: "every message as content parts",
     applies: (o) => o.contentParts && o.tools,
     context: (o) => ({
       messages: [
-        ...(o.system === "reject" ? [] : [{ role: "system", content: parts("Answer in one word.") }]),
+        ...system(o),
         { role: "user", content: parts("Weather in Lisbon?") },
         { role: "assistant", content: "", tool_calls: [SAMPLE_TOOL_CALL] },
         { role: "tool", tool_call_id: SAMPLE_TOOL_CALL.id, content: parts("Sunny all day") },
@@ -31,7 +43,7 @@ const MUST_RENDER: { id: string; applies(o: BuilderOptions): boolean; context(o:
       tools: [WEATHER_TOOL],
       add_generation_prompt: true,
     }),
-    texts: ["Weather in Lisbon?", "Sunny all day", "Sunny.", "Thanks"],
+    texts: (o) => [...systemText(o), "Weather in Lisbon?", "Sunny all day", "Sunny.", "Thanks"],
   },
   {
     id: "parallel tool calls",
@@ -48,7 +60,7 @@ const MUST_RENDER: { id: string; applies(o: BuilderOptions): boolean; context(o:
       tools: [WEATHER_TOOL],
       add_generation_prompt: true,
     }),
-    texts: ["cloudy, 18 degrees", "clear, 9 degrees", "Paris is warmer.", "Thanks"],
+    texts: () => ["cloudy, 18 degrees", "clear, 9 degrees", "Paris is warmer.", "Thanks"],
   },
 ];
 
@@ -107,7 +119,7 @@ describe("template builder", () => {
         rendered++;
         if (js.output !== reference.output) problems.push(`${label}: outputs differ`);
         if (/['"]type['"]\s*:\s*['"]text['"]/.test(reference.output)) problems.push(`${label}: content parts printed as data`);
-        for (const text of conversation.texts) if (!reference.output.includes(text)) problems.push(`${label}: ${text} missing`);
+        for (const text of conversation.texts(options)) if (!reference.output.includes(text)) problems.push(`${label}: ${text} missing`);
         if (!reference.trace || reference.trace.untraced.length) problems.push(`${label}: not fully traced`);
       }
     }

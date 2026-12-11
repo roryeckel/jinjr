@@ -204,6 +204,18 @@ test("a model's named templates keep their edits, survive a reload, and explain 
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+test("an edited template can be compared with itself before the edits", async ({ page }) => {
+  await mockModel(page, "acme/one-chat", LOOP);
+  await importModel(page, "acme/one-chat");
+  await page.getByRole("tab", { name: "Diff" }).click();
+  await expect(page.getByRole("button", { name: "Other template" })).toHaveCount(0);
+  await setTemplate(page, `${LOOP}!`);
+  await page.getByRole("button", { name: "Other template" }).click();
+  const tools = pane(page, "Tools");
+  await expect(tools).toContainText("“default (before your edits)” template");
+  await expect(tools.locator(".diff-del", { hasText: "!" })).toHaveCount(1);
+});
+
 test("opening another model takes back an untouched switch and the last model's flags", async ({ page }) => {
   await mockModel(page, "acme/tool-chat", TOOL_CHAT);
   await mockModel(page, "acme/next-chat", TOOL_CHAT);

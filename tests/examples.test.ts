@@ -91,6 +91,22 @@ describe("a tool message added in the Messages tab", () => {
     expect(nextToolMessage(messages)).toEqual({ role: "tool", name: "second", content: "" });
   });
 
+  it("matches answers without ids to calls with ids by position", () => {
+    // Conversations from elsewhere often leave tool_call_id out.
+    const messages = [...asked(call("aaaaaaaa1", "first"), call("bbbbbbbb2", "second")), { role: "tool", content: "1" }];
+    expect(nextToolMessage(messages)).toEqual({ role: "tool", tool_call_id: "bbbbbbbb2", name: "second", content: "" });
+  });
+
+  it("counts by position only the answers that name no call", () => {
+    const messages = [...asked(call(undefined, "first"), call("bbbbbbbb2", "second")), { role: "tool", tool_call_id: "bbbbbbbb2", content: "2" }];
+    expect(nextToolMessage(messages)).toEqual({ role: "tool", name: "first", content: "" });
+  });
+
+  it("reads the name of a call written without a function wrapper", () => {
+    const messages = asked({ id: "aaaaaaaa1", name: "flat", arguments: {} });
+    expect(nextToolMessage(messages)).toEqual({ role: "tool", tool_call_id: "aaaaaaaa1", name: "flat", content: "" });
+  });
+
   it("looks only at the last assistant turn", () => {
     const messages = [...asked(call("aaaaaaaa1", "old")), { role: "tool", tool_call_id: "aaaaaaaa1", content: "1" }, ...asked(call("cccccccc3", "new"))];
     expect(nextToolMessage(messages).name).toBe("new");
@@ -301,8 +317,27 @@ describe("a render that failed on an input passed as None", () => {
     const [jinja2] = await failures(template);
     expect(jinja2.line).toBe(2);
     expect(noneInputs(jinja2, template, none)).toEqual(["tools"]);
-    // Without a line, every input the template reads and none is passed for.
-    expect(noneInputs({ error: jinja2.error }, template, none)).toEqual(["tools", "documents"]);
+    // Without a line, every input the template uses as a list or value; only testing it does not count.
+    expect(noneInputs({ error: jinja2.error }, template, none)).toEqual(["tools"]);
+    expect(noneInputs({ error: jinja2.error }, "{{ documents[0] }}{% for t in render(tools) %}{% endfor %}", none)).toEqual(["tools", "documents"]);
+  });
+
+  it("does not blame tools for a None from elsewhere", async () => {
+    // An assistant turn that only calls tools often has content null; Python drops it, the JS engine iterates it.
+    const template = "{%- if tools %}You can use tools.{%- endif %}\n{%- for m in messages %}{%- for c in m.content %}{{ c.text }}{%- endfor %}{%- endfor %}";
+    const js = await hfEngine.render(template, { messages: [{ role: "assistant", content: null }] });
+    expect(js.ok).toBe(false);
+    if (!js.ok) expect(noneInputs(js, template, none)).toEqual([]);
+    // A None variable on a line that does not use tools, in a template that does.
+    const twoLoops = "{%- for t in tools or [] %}{{ t }}{%- endfor %}\n{%- for k in custom %}{%- endfor %}";
+    const result = await python.render(twoLoops, { messages: [], custom: null });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.line).toBe(2);
+      expect(noneInputs(result, twoLoops, none)).toEqual([]);
+    }
+    // "tools" in a string is text, not code.
+    expect(noneInputs({ error: "'NoneType' object is not iterable" }, "{{ 'Loop over tools | names' }}{% for x in y %}{% endfor %}", none)).toEqual([]);
   });
 
   it("names nothing for other errors, or for inputs that are passed", async () => {

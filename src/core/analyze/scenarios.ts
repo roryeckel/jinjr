@@ -28,7 +28,8 @@ const USER_1 = "What's the weather in Lisbon?";
 const ASSISTANT_1 = "Sunny, around 24 degrees.";
 const USER_2 = "And tomorrow?";
 const REASONING = "They asked about Lisbon; I should check the forecast.";
-const TOOL_RESULT = "{\"temp_c\": 24, \"sky\": \"clear\"}";
+/** "cloudless" is in no template's own text, so finding it shows the result was printed. */
+const TOOL_RESULT = "{\"temp_c\": 24, \"sky\": \"cloudless\"}";
 
 export const WEATHER_TOOL = {
   type: "function",
@@ -135,7 +136,7 @@ export const SCENARIOS: Scenario[] = [
     },
     probes: [
       { label: "tool call arguments", text: "Lisboa" },
-      { label: "tool result", text: "clear" },
+      { label: "tool result", text: "cloudless" },
     ],
   },
   {

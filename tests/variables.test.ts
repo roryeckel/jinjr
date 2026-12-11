@@ -41,6 +41,23 @@ describe("the inputs a template reads", () => {
   it("still list a name a macro's default value reads", async () => {
     expect(await reads("{% macro f(x=default_text) %}{{ x }}{% endmacro %}{{ f() }}")).toEqual(["default_text"]);
   });
+
+  it("leave out a name a macro's default takes from an earlier parameter", async () => {
+    // Defaults run when the macro is called, with the parameters before them bound.
+    const template = "{% macro show(content, text=content | trim) %}{{ text }}{% endmacro %}{% if messages %}{% set content = 'a' %}{% endif %}{{ content }}{{ show('b') }}";
+    expect(await reads(template)).toEqual(["messages"]);
+  });
+
+  it("still list an input that a macro's body sets for itself", async () => {
+    // What a macro sets, loops over or defines stays inside it; the template's own read is an input.
+    for (const template of [
+      "{% macro f() %}{% set enable_thinking = true %}{% endmacro %}{{ f() }}{{ enable_thinking }}",
+      "{% macro f() %}{% for enable_thinking in [1] %}{% endfor %}{% endmacro %}{{ f() }}{{ enable_thinking }}",
+      "{% macro f() %}{% macro enable_thinking() %}{% endmacro %}{% endmacro %}{{ f() }}{{ enable_thinking }}",
+    ]) {
+      expect(await reads(template), template).toEqual(["enable_thinking"]);
+    }
+  });
 });
 
 describe("the value the Variables tab offers", () => {
