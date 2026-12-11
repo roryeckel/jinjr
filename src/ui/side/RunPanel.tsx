@@ -1,7 +1,6 @@
 /** Send the conversation to a real model through OpenRouter and feed the reply back into the template. */
 import { useEffect, useMemo, useState } from "react";
 import { importFromHub } from "../../core/hub";
-import { workspaceFromBundle } from "../../core/workspace";
 import { chat, complete, listModels, type ChatReply, type OpenRouterModel } from "../../openrouter/client";
 import { useActiveResult, useStore } from "../../state/store";
 import { Badge, Button, cx, inputClass } from "../kit";
@@ -60,7 +59,7 @@ export function RunPanel() {
     setError(null);
     try {
       const bundle = await importFromHub(info.hugging_face_id, { token: hfToken || undefined });
-      useStore.getState().replaceWs(workspaceFromBundle(bundle, useStore.getState().ws));
+      useStore.getState().openBundle(bundle);
       notify(`Loaded the chat template of ${info.hugging_face_id}`);
     } catch (err) {
       setError((err as Error).message);

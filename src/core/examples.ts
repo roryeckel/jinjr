@@ -104,14 +104,48 @@ export function parseInputsChange(value: unknown): InputsChange | null {
   return fields(applied) === fields(previous) ? { to: value.to, applied, previous } : null;
 }
 
-/** What the named template needs added to this conversation, or null when it needs nothing. */
-function fitFor(name: string, ws: Conversation): { patch: Partial<Conversation>; note: string } | null {
+/**
+ * The sample input the named template reads and the conversation lacks, to add
+ * to the conversation as it is, or null when it lacks nothing. `what` names
+ * the sample ("a sample tool") and `field` the input it goes in.
+ */
+export function sampleFor(name: string, ws: Conversation): { patch: Partial<Conversation>; what: string; field: "tools" | "documents" } | null {
   const need = NEEDS[name];
   if (!need || ws[need.field] !== null) return null;
+  return { patch: { [need.field]: [need.sample] }, what: need.what, field: need.field };
+}
+
+/** What the named template needs added to this conversation, or null when it needs nothing. */
+function fitFor(name: string, ws: Conversation): { patch: Partial<Conversation>; note: string } | null {
+  const sample = sampleFor(name, ws);
+  if (!sample) return null;
   if (isExampleInputs(ws)) {
-    return { patch: conversationOf(need.example), note: `Loaded the ${need.example.title} example for the ${name} template` };
+    const example = NEEDS[name].example;
+    return { patch: conversationOf(example), note: `Loaded the ${example.title} example for the ${name} template` };
   }
-  return { patch: { [need.field]: [need.sample] }, note: `Added ${need.what}, which the ${name} template reads` };
+  return { patch: sample.patch, note: `Added ${sample.what}, which the ${name} template reads` };
+}
+
+/** Whether the conversation still holds what the switch set, so undoing it takes back nothing the user did. */
+export const switchUntouched = (last: InputsChange, ws: Conversation) =>
+  (Object.keys(last.applied) as (keyof Conversation)[]).every((field) => same(ws[field], last.applied[field]));
+
+/** The samples "Pass a sample" can add: the same ones a switch to tool_use or rag adds. */
+export const SAMPLE_INPUTS = { tools: WEATHER_TOOL, documents: SAMPLE_DOCUMENT } as const;
+
+/**
+ * The inputs a failed render was missing: tools or documents the template uses
+ * as a list while none are passed, so it got None. Both engines name the None
+ * in their message ("'NoneType' object is not iterable", "got NullValue"). When
+ * the error has a line and that line names one of the inputs, only it is given.
+ */
+export function noneInputs(failure: { error: string; line?: number }, template: string, ws: Conversation): ("tools" | "documents")[] {
+  if (!/NoneType|NullValue/.test(failure.error)) return [];
+  const named = (text: string) => (["tools", "documents"] as const).filter((field) => new RegExp(`\\b${field}\\b`).test(text));
+  const candidates = named(template).filter((field) => ws[field] === null);
+  const line = failure.line ? template.split("\n")[failure.line - 1] : undefined;
+  const onLine = line === undefined ? [] : named(line).filter((field) => candidates.includes(field));
+  return onLine.length ? onLine : candidates;
 }
 
 /**
@@ -136,8 +170,7 @@ export function inputsForTemplate(
   last: InputsChange | null = null,
   from?: string,
 ): { patch: Partial<Conversation>; note: string | null; change: InputsChange } {
-  const untouched =
-    last !== null && (Object.keys(last.applied) as (keyof Conversation)[]).every((field) => same(ws[field], last.applied[field]));
+  const untouched = last !== null && switchUntouched(last, ws);
   const undone = untouched && last.to === from ? last : null;
   const restore = undone?.previous ?? {};
   const base = { ...ws, ...restore };

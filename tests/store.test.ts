@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WEATHER_TOOL } from "../src/core/analyze/scenarios";
 import { encodeShare } from "../src/core/share";
-import { defaultWorkspace, toShared, workspaceFromBundle, type Workspace } from "../src/core/workspace";
+import { defaultWorkspace, toShared, type Workspace } from "../src/core/workspace";
 import { modelBundle } from "./helpers/bundle";
 
 const storage = new Map<string, string>();
@@ -33,7 +33,8 @@ async function load(): Promise<Store> {
 const saved = () => vi.advanceTimersByTime(1000);
 
 const conversation = ({ messages, tools, documents }: Workspace) => ({ messages, tools, documents });
-const open = (repo = "acme/model") => store.getState().replaceWs(workspaceFromBundle(modelBundle(repo), store.getState().ws));
+/** Opens a model as the Library and the Import dialog do. */
+const open = (repo = "acme/model") => store.getState().openBundle(modelBundle(repo));
 const ws = () => store.getState().ws;
 const STARTING = conversation(defaultWorkspace());
 
@@ -93,16 +94,58 @@ describe("switching between named templates", () => {
     expect(conversation(ws())).toEqual(STARTING);
   });
 
-  it("undoes a switch only from the template it switched to", () => {
-    // Switch to rag, then open another model, which opens on default.
+  it("is undone before another model opens, so the sample it added does not follow", () => {
+    for (const name of ["tool_use", "rag"]) {
+      open();
+      store.getState().switchTemplate(name);
+      open("acme/other");
+      // With the tool sample still passed, transformers would have picked tool_use.
+      expect(ws().source).toMatchObject({ repo: "acme/other", templateName: "default" });
+      expect(conversation(ws())).toEqual(STARTING);
+      expect(store.getState().templateSwitch).toBeNull();
+    }
+  });
+
+  it("is not undone before another model opens once the user has changed the conversation", () => {
     open();
-    store.getState().switchTemplate("rag");
-    open("acme/other");
-    expect(ws().source?.templateName).toBe("default");
+    store.getState().patchWs({ messages: [{ role: "user", content: "mine" }] });
     store.getState().switchTemplate("tool_use");
-    expect(store.getState().toast).toBe("Loaded the Tool definitions example for the tool_use template");
+    store.getState().patchWs({ messages: [{ role: "user", content: "mine, edited" }] });
+    open("acme/other");
+    expect(ws().tools).toEqual([WEATHER_TOOL]);
+    expect(ws().source?.templateName).toBe("tool_use");
+  });
+
+  it("renames a workspace that still has the name it was opened with", () => {
+    open();
+    expect(ws().name).toBe("acme/model");
+    store.getState().switchTemplate("tool_use");
+    expect(ws().name).toBe("acme/model (tool_use)");
     store.getState().switchTemplate("default");
-    expect(ws().documents).not.toBeNull();
+    expect(ws().name).toBe("acme/model");
+    store.getState().patchWs({ name: "Mine" });
+    store.getState().switchTemplate("rag");
+    expect(ws().name).toBe("Mine");
+  });
+
+  it("keeps edits with the template they were made to", () => {
+    open();
+    const original = (name: string) => modelBundle().templates.find((t) => t.name === name)!.template;
+    store.getState().patchWs({ template: "edited default" });
+    store.getState().switchTemplate("tool_use");
+    expect(ws().template).toBe(original("tool_use"));
+    expect(store.getState().toast).toBe(
+      "Loaded the Tool definitions example for the tool_use template. Kept your edits to default: they come back when you switch to it",
+    );
+    store.getState().patchWs({ template: "edited tool_use" });
+    store.getState().switchTemplate("default");
+    expect(ws().template).toBe("edited default");
+    store.getState().switchTemplate("tool_use");
+    expect(ws().template).toBe("edited tool_use");
+    // An unedited template switched away from is not announced.
+    store.getState().switchTemplate("rag");
+    expect(store.getState().toast).not.toContain("Kept your edits");
+    expect(ws().siblings.find((t) => t.name === "rag")!.template).toBe(original("rag"));
   });
 
   it("forgets the switch when a model is loaded during a lesson, keeping the lesson's conversation", () => {
@@ -123,7 +166,19 @@ describe("switching between named templates", () => {
 });
 
 describe("after a reload", () => {
-  it("still undoes a switch once the same model is opened again", async () => {
+  it("keeps the model's templates, the chosen one and edits to the others", async () => {
+    open();
+    store.getState().patchWs({ template: "edited default" });
+    store.getState().switchTemplate("tool_use");
+    saved();
+    store = await load();
+    expect(ws().source?.templateName).toBe("tool_use");
+    expect(ws().siblings.map((t) => t.name)).toEqual(["default", "tool_use", "rag"]);
+    store.getState().switchTemplate("default");
+    expect(ws().template).toBe("edited default");
+  });
+
+  it("still undoes a switch, and does so when the same model is opened again", async () => {
     for (const name of ["tool_use", "rag"]) {
       storage.clear();
       store = await load();
@@ -133,10 +188,8 @@ describe("after a reload", () => {
       store = await load();
       expect(store.getState().templateSwitch?.to).toBe(name);
       open();
-      // transformers' choice: tool_use because tools are passed, default otherwise.
-      expect(ws().source?.templateName).toBe(name === "tool_use" ? "tool_use" : "default");
-      if (name === "rag") store.getState().switchTemplate("rag");
-      store.getState().switchTemplate("default");
+      // transformers' choice for the inputs from before the switch.
+      expect(ws().source?.templateName).toBe("default");
       expect(conversation(ws())).toEqual(STARTING);
     }
   });

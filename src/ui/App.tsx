@@ -1,7 +1,7 @@
 import { BookOpen, ChevronDown, FolderOpen, GraduationCap, Link2, Save, Settings as SettingsIcon, Upload, Wand2 } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { encodeShare } from "../core/share";
-import { toShared } from "../core/workspace";
+import { toSaved, toShared } from "../core/workspace";
 import { useStore, type LeftTab, type SideTab } from "../state/store";
 import { BuilderDialog } from "./dialogs/BuilderDialog";
 import { ImportDialog } from "./dialogs/ImportDialog";
@@ -76,7 +76,7 @@ function ExportMenu() {
               {item("Copy Python snippet", "Sets tokenizer.chat_template.", () =>
                 void copy(`tokenizer.chat_template = ${JSON.stringify(ws().template)}\n`, "Python snippet"))}
               {item("Download workspace", "Template plus messages, tools and variables.", () =>
-                download(`${fileBase(ws().name)}.jinjr.json`, JSON.stringify(toShared(ws()), null, 2) + "\n", "application/json"))}
+                download(`${fileBase(ws().name)}.jinjr.json`, JSON.stringify(toSaved(ws()), null, 2) + "\n", "application/json"))}
             </>
           );
         }}
@@ -140,7 +140,7 @@ function Header() {
       {siblings.length > 1 && (
         <select
           aria-label="Template variant"
-          title="This model ships several templates. transformers uses tool_use when tools are passed, otherwise default. Picking rag or tool_use adds a sample document or tool if none is passed, swapping an unedited example for the matching one; switching away puts the inputs back if the conversation has not changed since."
+          title="This model ships several templates. transformers uses tool_use when tools are passed, otherwise default. Picking rag or tool_use adds a sample document or tool if none is passed, swapping an unedited example for the matching one; switching away puts the inputs back if the conversation has not changed since. Edits to a template stay with it when you switch away."
           className="h-7 rounded-md border border-line bg-panel px-1 text-[12px]"
           value={source?.templateName}
           onChange={(event) => useStore.getState().switchTemplate(event.target.value)}

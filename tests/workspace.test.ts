@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ggufFileUrl } from "../src/core/gguf";
 import { decodeShare, encodeShare } from "../src/core/share";
-import { defaultWorkspace, fromShared, toShared } from "../src/core/workspace";
+import { defaultWorkspace, fromShared, toSaved, toShared, workspaceFromBundle } from "../src/core/workspace";
+import { modelBundle } from "./helpers/bundle";
 
 describe("workspaces from outside", () => {
   it("survive a round trip through a share link", () => {
@@ -15,6 +16,28 @@ describe("workspaces from outside", () => {
       tokenizer: { addBosToken: true, addedTokens: ["<s>"], repo: "org/model", hasTokenizerJson: true },
     };
     expect(fromShared(decodeShare(encodeShare(toShared(ws))))).toEqual(ws);
+  });
+
+  it("keep the model's other templates when saved, but not in a share link", () => {
+    const ws = workspaceFromBundle(modelBundle(), defaultWorkspace());
+    expect(ws.siblings).toHaveLength(3);
+    expect(fromShared(JSON.parse(JSON.stringify(toSaved(ws))))).toEqual(ws);
+    expect(fromShared(decodeShare(encodeShare(toShared(ws)))).siblings).toEqual([]);
+  });
+
+  it("keep only the other templates that have a name and a text", () => {
+    const siblings = [
+      { name: "default", template: "a", origin: "tokenizer_config.json" },
+      { name: "tool_use", template: "b" },
+      { name: 3, template: "c" },
+      { name: "rag" },
+      "default",
+      null,
+    ];
+    expect(fromShared({ siblings }).siblings).toEqual([
+      { name: "default", template: "a", origin: "tokenizer_config.json" },
+      { name: "tool_use", template: "b", origin: "" },
+    ]);
   });
 
   it("fall back to defaults for anything of the wrong shape", () => {
@@ -42,6 +65,22 @@ describe("workspaces from outside", () => {
 
   it.each([5, "text", [1, 2], true])("accept %j in place of a workspace", (input) => {
     expect(fromShared(input)).toEqual({ ...defaultWorkspace(), name: "Shared template", tokenizer: { addBosToken: null, addedTokens: [], hasTokenizerJson: false } });
+  });
+});
+
+describe("opening a model", () => {
+  it("keeps the generation prompt and the model's special tokens, and no other variable", () => {
+    // Flags for the last model break the next one, even under a name it reads.
+    const before = { ...defaultWorkspace(), vars: { add_generation_prompt: false, reasoning_effort: "high", thinking_mode: "enabled", bos_token: "<old>" } };
+    const bundle = { ...modelBundle(), specialTokens: { bos_token: "<s>", eos_token: "</s>" } };
+    expect(workspaceFromBundle(bundle, before).vars).toEqual({ add_generation_prompt: false, bos_token: "<s>", eos_token: "</s>" });
+    expect(workspaceFromBundle(bundle, { ...before, vars: {} }).vars).toEqual({ bos_token: "<s>", eos_token: "</s>" });
+  });
+
+  it("keeps the conversation", () => {
+    const before = { ...defaultWorkspace(), messages: [{ role: "user", content: "mine" }], documents: [{ text: "x" }] };
+    const after = workspaceFromBundle(modelBundle(), before);
+    expect([after.messages, after.tools, after.documents]).toEqual([before.messages, before.tools, before.documents]);
   });
 });
 

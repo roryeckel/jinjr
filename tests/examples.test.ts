@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { judge, SAMPLE_DOCUMENT, SAMPLE_TOOL_CALL, SCENARIOS, WEATHER_TOOL } from "../src/core/analyze/scenarios";
-import { inputsForTemplate, isExampleInputs, nextToolMessage, parseInputsChange, scenarioPatch, type InputsChange } from "../src/core/examples";
+import { inputsForTemplate, isExampleInputs, nextToolMessage, noneInputs, parseInputsChange, sampleFor, scenarioPatch, type InputsChange } from "../src/core/examples";
 import { defaultWorkspace, workspaceFromBundle, type Message, type Workspace } from "../src/core/workspace";
 import { modelBundle } from "./helpers/bundle";
+import { createPythonEngine, hfEngine } from "./helpers/engines";
+
+const python = createPythonEngine();
+afterAll(() => python.close());
 
 const scenario = (id: string) => SCENARIOS.find((s) => s.id === id)!;
 /** A workspace holding an example, loaded the way the Examples menu does. */
@@ -261,5 +265,51 @@ describe("a switch record read back from storage", () => {
     ]) {
       expect(parseInputsChange(value)).toBeNull();
     }
+  });
+});
+
+describe("the sample a named template is missing", () => {
+  it("is added to the conversation as it is, never swapping an example", () => {
+    expect(sampleFor("tool_use", defaultWorkspace())).toEqual({ patch: { tools: [WEATHER_TOOL] }, what: "a sample tool", field: "tools" });
+    expect(sampleFor("rag", mine())).toEqual({ patch: { documents: [SAMPLE_DOCUMENT] }, what: "a sample document", field: "documents" });
+    expect(sampleFor("tool_use", { ...mine(), tools: [] })).toBeNull();
+    expect(sampleFor("default", defaultWorkspace())).toBeNull();
+  });
+});
+
+describe("a render that failed on an input passed as None", () => {
+  const none = defaultWorkspace();
+  const failures = async (template: string) => {
+    const results = [await python.render(template, { messages: [] }), await hfEngine.render(template, { messages: [] })];
+    return results.map((result) => {
+      if (result.ok) throw new Error(`${template} rendered`);
+      return result;
+    });
+  };
+
+  it("names the input, from either engine's error", async () => {
+    for (const [template, field] of [
+      ["{% for t in tools %}{{ t.name }}{% endfor %}", "tools"],
+      ["{{ documents | length }}", "documents"],
+    ] as const) {
+      for (const failure of await failures(template)) expect(noneInputs(failure, template, none), failure.error).toEqual([field]);
+    }
+  });
+
+  it("names only the input on the failing line when the error has one", async () => {
+    const template = "{% if documents %}{% endif %}\n{% for t in tools %}{% endfor %}";
+    const [jinja2] = await failures(template);
+    expect(jinja2.line).toBe(2);
+    expect(noneInputs(jinja2, template, none)).toEqual(["tools"]);
+    // Without a line, every input the template reads and none is passed for.
+    expect(noneInputs({ error: jinja2.error }, template, none)).toEqual(["tools", "documents"]);
+  });
+
+  it("names nothing for other errors, or for inputs that are passed", async () => {
+    const template = "{% for t in tools %}{% endfor %}";
+    const [jinja2] = await failures(template);
+    expect(noneInputs(jinja2, template, { ...none, tools: [] })).toEqual([]);
+    expect(noneInputs({ error: "Conversation roles must alternate" }, template, none)).toEqual([]);
+    expect(noneInputs(jinja2, "{% for t in xml_tools %}{% endfor %}", none)).toEqual([]);
   });
 });

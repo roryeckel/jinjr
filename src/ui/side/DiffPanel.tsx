@@ -1,6 +1,7 @@
 /** Side-by-side differences: between engines, with and without a generation prompt, across turns, or against another template. */
 import { diffWordsWithSpace } from "diff";
 import { useEffect, useMemo, useState } from "react";
+import { sampleFor } from "../../core/examples";
 import { buildContext } from "../../core/workspace";
 import { getEngines } from "../../engines/pool";
 import type { RenderResult } from "../../engines/types";
@@ -67,13 +68,16 @@ export function DiffPanel() {
   const pythonReady = useStore((s) => s.engineStatus.jinja2.state === "ready");
   const [mode, setMode] = useState<Mode>("engines");
   const [other, setOther] = useState<string>("");
-  /** The other template's render, kept with the template it belongs to. */
-  const [otherRender, setOtherRender] = useState<{ template: string; result: RenderResult }>();
-  const siblings = ws.siblings.filter((t) => t.template !== ws.template);
+  /** The renders compared in "Other template" mode, kept with the template they belong to. */
+  const [templateRenders, setTemplateRenders] = useState<{ template: string; other: RenderResult; current: RenderResult | null }>();
+  const current = ws.source?.templateName;
+  const siblings = ws.siblings.filter((t) => (current !== undefined ? t.name !== current : t.template !== ws.template));
   const reference = results.jinja2 ?? results.hf;
   const otherTemplate = siblings.find((t) => t.name === other) ?? siblings[0];
+  // The input the other template reads and none is passed for: a sample is added, as a switch would, for both sides.
+  const sample = otherTemplate ? sampleFor(otherTemplate.name, ws) : null;
   // A render of the variant chosen before is not shown under the new one's name.
-  const otherResult = otherRender && otherRender.template === otherTemplate?.template ? otherRender.result : undefined;
+  const renders = templateRenders && templateRenders.template === otherTemplate?.template ? templateRenders : undefined;
 
   useEffect(() => {
     if (mode !== "template" || !otherTemplate) return;
@@ -81,7 +85,11 @@ export function DiffPanel() {
     const engines = getEngines();
     const engine = pythonReady ? engines.jinja2 : engines.hf;
     const template = otherTemplate.template;
-    void engine.render(template, buildContext(ws)).then((result) => !cancelled && setOtherRender({ template, result }));
+    const fit = sampleFor(otherTemplate.name, ws);
+    const context = buildContext({ ...ws, ...fit?.patch });
+    void Promise.all([engine.render(template, context), fit ? engine.render(ws.template, context) : null]).then(
+      ([other, current]) => !cancelled && setTemplateRenders({ template, other, current }),
+    );
     return () => {
       cancelled = true;
     };
@@ -161,7 +169,18 @@ export function DiffPanel() {
             <Empty>{prefix?.note ?? "Waiting for Python Jinja2…"}</Empty>
           ))}
         {mode === "template" && otherTemplate && (
-          <Verdict before={reference} after={otherResult} labels={["this template", `“${otherTemplate.name}” template`]} />
+          <>
+            {sample && (
+              <p className="border-b border-line px-3 py-1.5 text-[12px] text-muted" data-testid="diff-sample-note">
+                No {sample.field} are passed, and the “{otherTemplate.name}” template reads them, so both templates are rendered here with {sample.what} added. Your inputs are unchanged.
+              </p>
+            )}
+            <Verdict
+              before={sample ? (renders?.current ?? undefined) : reference}
+              after={renders?.other}
+              labels={["this template", `“${otherTemplate.name}” template`]}
+            />
+          </>
         )}
       </div>
     </div>

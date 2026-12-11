@@ -5,6 +5,7 @@
 import { Copy } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { unseenCaptures } from "../core/coverage";
+import { noneInputs, SAMPLE_INPUTS } from "../core/examples";
 import type { Span } from "../core/decode";
 import type { StmtSeg } from "../core/lexer";
 import { findTokens, type TokenMatch } from "../core/tokens";
@@ -202,6 +203,41 @@ function EngineSwitch() {
   );
 }
 
+const SAMPLE_NAMES = { tools: "a sample tool", documents: "a sample document" } as const;
+
+/** Why a render that used tools or documents as a list failed when none were passed, and a way out. */
+function NoneInputHelp({ failure }: { failure: { error: string; line?: number } }) {
+  const template = useStore((s) => s.ws.template);
+  const tools = useStore((s) => s.ws.tools);
+  const documents = useStore((s) => s.ws.documents);
+  const missing = noneInputs(failure, template, { messages: [], tools, documents });
+  if (!missing.length) return null;
+  const both = missing.length > 1;
+  return (
+    <div className="mt-2 text-[12px] text-muted">
+      <p>
+        The template uses <code className="font-mono">{missing.join(" and ")}</code> as {both ? "lists" : "a list"}, but no {missing.join(" or ")} are passed, so it
+        gets None: transformers passes {missing.map((field) => `${field}=None`).join(" and ")} when you give none. Pass {both ? "them" : "some"} in Inputs → Tools, or
+        pass a sample.
+      </p>
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {missing.map((field) => (
+          <Button
+            key={field}
+            size="sm"
+            onClick={() => {
+              useStore.getState().patchWs({ [field]: [SAMPLE_INPUTS[field]] });
+              useStore.getState().notify(`Passed ${SAMPLE_NAMES[field]}`);
+            }}
+          >
+            Pass {SAMPLE_NAMES[field]}
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** One line saying where the output under the pointer came from. */
 function Provenance({ trace }: { trace: Trace | null }) {
   const focus = useStore((s) => s.hover ?? s.pinned);
@@ -344,6 +380,7 @@ export function OutputView() {
                   Templates call raise_exception() to refuse inputs they do not support. Change the conversation, or look for this message in the template.
                 </p>
               )}
+              <NoneInputHelp failure={result} />
             </div>
           )}
         </div>

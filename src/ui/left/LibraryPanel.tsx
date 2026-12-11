@@ -4,7 +4,7 @@ import { useEffect, useId, useState } from "react";
 import { BUILDER_PRESETS, buildTemplate, FAMILIES } from "../../core/builder";
 import { HubError, importFromHub } from "../../core/hub";
 import { deleteSaved, listSaved, saveTemplate, type SavedTemplate } from "../../core/library";
-import { fromShared, toShared, workspaceFromBundle } from "../../core/workspace";
+import { fromShared, toSaved } from "../../core/workspace";
 import { GALLERY, type GalleryFamily } from "../../gallery/models";
 import { useStore } from "../../state/store";
 import { Button, IconButton } from "../kit";
@@ -54,7 +54,7 @@ export async function loadRepo(repo: string, revision?: string): Promise<string 
     const bundle = await importFromHub(repo, { token: useStore.getState().hfToken || undefined, revision });
     // Read the workspace after the download, so edits made while it ran are kept.
     const state = useStore.getState();
-    state.replaceWs(workspaceFromBundle(bundle, state.ws));
+    state.openBundle(bundle);
     state.notify(bundle.templates.length > 1 ? `Loaded ${repo}: ${bundle.templates.length} templates (pick one in the header)` : `Loaded ${repo}`);
     return null;
   } catch (err) {
@@ -66,7 +66,7 @@ export function useSaveCurrent() {
   return async () => {
     const state = useStore.getState();
     // A lesson's template is saved as a copy; Save keeps pointing at the user's own template.
-    const { item, replaced } = await saveTemplate(toShared(state.ws), state.lessonId ? null : state.savedId);
+    const { item, replaced } = await saveTemplate(toSaved(state.ws), state.lessonId ? null : state.savedId);
     const now = useStore.getState();
     // Unless another template was loaded while this one was being written.
     if (now.ws === state.ws && !now.lessonId) useStore.setState({ savedId: item.id });
