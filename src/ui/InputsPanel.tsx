@@ -2,8 +2,8 @@
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { SAMPLE_DOCUMENT, SCENARIOS, WEATHER_TOOL } from "../core/analyze/scenarios";
-import { scenarioPatch } from "../core/examples";
 import { ALWAYS_PASSED, KNOWN_VARIABLES, variableKind } from "../core/analyze/variables";
+import { scenarioPatch } from "../core/examples";
 import { buildContext, type Message } from "../core/workspace";
 import { useStore } from "../state/store";
 import { Badge, Button, cx, IconButton, inputClass, Menu, MenuItem, Pane, Tabs, textareaClass, Toggle } from "./kit";

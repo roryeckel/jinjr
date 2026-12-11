@@ -13,17 +13,23 @@ function compile(template: string): Template {
   return compiled;
 }
 
-/** Thrown by the template's own raise_exception(), so it can be told apart from a failed render. */
-class TemplateRaised extends Error {}
+/** The name of the error the template's own raise_exception() throws, to tell it apart from a failed render. */
+const RAISED = "TemplateRaised";
 
 // The library throws a plain Error from raise_exception, as it does for a failed
 // render, and refuses to let the context redefine it. Its globals are set with
-// Environment.set, so swap in one that throws TemplateRaised with the same message.
-const declare = Environment.prototype.set;
-Environment.prototype.set = function (name: string, value: unknown) {
+// Environment.set, so register a raise_exception that throws the same message
+// under its own name. The original set is kept on the prototype, so loading this
+// module again (hot reload, a second copy) wraps the original, not the wrapper.
+type Patched = typeof Environment.prototype & { jinjrOriginalSet?: typeof Environment.prototype.set };
+const proto = Environment.prototype as Patched;
+const declare = (proto.jinjrOriginalSet ??= proto.set);
+proto.set = function (name, value) {
   if (name !== "raise_exception") return declare.call(this, name, value);
-  return declare.call(this, name, (message: unknown) => {
-    throw new TemplateRaised(String(message));
+  return declare.call(this, name, (message: string) => {
+    const error = new Error(message);
+    error.name = RAISED;
+    throw error;
   });
 };
 
@@ -41,8 +47,7 @@ export function renderHfJinja(template: string, context: RenderContext): RenderR
     });
     return { ok: true, output };
   } catch (err) {
-    if (err instanceof TemplateRaised) return { ok: false, error: err.message, kind: "TemplateError" };
     const error = err instanceof Error ? err : new Error(String(err));
-    return { ok: false, error: error.message, kind: error.name };
+    return { ok: false, error: error.message, kind: error.name === RAISED ? "TemplateError" : error.name };
   }
 }

@@ -116,7 +116,7 @@ test("switching to a model's rag template brings documents to read, and switchin
 
   // Untouched since, so switching back puts the starting sample back.
   await page.getByLabel("Template variant").selectOption("default");
-  await expect(page.getByText("Put back the inputs from before the last template switch")).toBeVisible();
+  await expect(page.getByText("Restored the inputs from before you switched to rag")).toBeVisible();
   await expect(output(page)).toContainText("<user>Why is the sky blue?");
   await expect(output(page)).not.toContainText("Lisbon");
 });

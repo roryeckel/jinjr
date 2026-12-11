@@ -116,9 +116,11 @@ describe.skipIf(corpus.length === 0)("real chat templates", () => {
   it("render on both engines with the inputs picked for their name", async () => {
     // Switching to a named template from the starting sample, as the header's menu does.
     const problems: string[] = [];
+    let checked = 0;
     for (const entry of corpus) {
       if (entry.templates.length < 2) continue;
       for (const { name, template } of entry.templates) {
+        checked++;
         const ws = defaultWorkspace();
         const context = { ...entry.specialTokens, ...buildContext({ ...ws, ...inputsForTemplate(name, ws).patch }) };
         for (const [engine, render] of [["jinja2", python.render], ["hf", hfEngine.render]] as const) {
@@ -128,5 +130,6 @@ describe.skipIf(corpus.length === 0)("real chat templates", () => {
       }
     }
     expect(problems).toEqual([]);
+    expect(checked).toBeGreaterThan(0);
   });
 });

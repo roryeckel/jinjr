@@ -63,7 +63,11 @@ interface State extends Settings {
   lessonBackup: Workspace | null;
   /** The saved template the workspace was opened from or last saved as: the one Save updates. */
   savedId: string | null;
-  /** The last switch between a model's named templates in the header, to undo on switching away. */
+  /**
+   * The last switch between a model's named templates in the header, to undo on
+   * switching away. Kept across reloads, model loads and lessons: it only applies
+   * while the template is still the one it switched to and the inputs are as it left them.
+   */
   templateSwitch: InputsChange | null;
 
   patchWs(patch: Partial<Workspace>): void;
@@ -83,6 +87,7 @@ interface State extends Settings {
 
 const WS_KEY = "jinjr:workspace";
 const SAVED_ID_KEY = "jinjr:savedId";
+const SWITCH_KEY = "jinjr:templateSwitch";
 const SETTINGS_KEY = "jinjr:settings";
 
 const DEFAULT_SETTINGS: Settings = {
@@ -94,6 +99,9 @@ const DEFAULT_SETTINGS: Settings = {
   openRouterKey: "",
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
 function readJson<T>(key: string): T | null {
   try {
     const raw = localStorage.getItem(key);
@@ -103,23 +111,26 @@ function readJson<T>(key: string): T | null {
   }
 }
 
-function initialWorkspace(): { ws: Workspace; savedId: string | null } {
+function initialWorkspace(): { ws: Workspace; savedId: string | null; templateSwitch: InputsChange | null } {
   const shared = decodeShare<SharedWorkspace>(location.hash);
   if (shared) {
     history.replaceState(null, "", location.pathname + location.search);
-    return { ws: fromShared(shared), savedId: null };
+    return { ws: fromShared(shared), savedId: null, templateSwitch: null };
   }
   const stored = readJson<SharedWorkspace>(WS_KEY);
   const savedId = readJson<unknown>(SAVED_ID_KEY);
+  const change = readJson<InputsChange>(SWITCH_KEY);
+  const templateSwitch =
+    change && typeof change.to === "string" && isRecord(change.applied) && isRecord(change.previous) ? change : null;
   return stored
-    ? { ws: fromShared(stored), savedId: typeof savedId === "string" ? savedId : null }
-    : { ws: defaultWorkspace(), savedId: null };
+    ? { ws: fromShared(stored), savedId: typeof savedId === "string" ? savedId : null, templateSwitch }
+    : { ws: defaultWorkspace(), savedId: null, templateSwitch: null };
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
 export const useStore = create<State>((set, get) => {
-  const { ws, savedId } = initialWorkspace();
+  const { ws, savedId, templateSwitch } = initialWorkspace();
   return {
     ...DEFAULT_SETTINGS,
     ...(readJson<Partial<Settings>>(SETTINGS_KEY) ?? {}),
@@ -143,7 +154,7 @@ export const useStore = create<State>((set, get) => {
     toast: null,
     lessonId: null,
     lessonBackup: null,
-    templateSwitch: null,
+    templateSwitch,
     savedId,
 
     patchWs: (patch) => {
@@ -156,7 +167,6 @@ export const useStore = create<State>((set, get) => {
     replaceWs: (next, options) =>
       set({
         ws: next,
-        templateSwitch: null,
         analysis: analyze(next.template),
         results: {},
         resultTemplate: {},
@@ -189,12 +199,14 @@ export const useStore = create<State>((set, get) => {
 // Keep the working copy across reloads (lessons are temporary and are not saved).
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 useStore.subscribe((state, previous) => {
-  if ((state.ws === previous.ws && state.savedId === previous.savedId) || state.lessonId) return;
+  const changed = state.ws !== previous.ws || state.savedId !== previous.savedId || state.templateSwitch !== previous.templateSwitch;
+  if (!changed || state.lessonId) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try {
       localStorage.setItem(WS_KEY, JSON.stringify(toShared(state.ws)));
       localStorage.setItem(SAVED_ID_KEY, JSON.stringify(state.savedId));
+      localStorage.setItem(SWITCH_KEY, JSON.stringify(state.templateSwitch));
     } catch {
       // storage full or unavailable: the session still works
     }

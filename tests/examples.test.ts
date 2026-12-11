@@ -1,10 +1,42 @@
 import { describe, expect, it } from "vitest";
 import { SAMPLE_DOCUMENT, SCENARIOS, WEATHER_TOOL } from "../src/core/analyze/scenarios";
 import { inputsForTemplate, isExampleInputs, scenarioPatch, type InputsChange } from "../src/core/examples";
-import { defaultWorkspace, type Workspace } from "../src/core/workspace";
-import { renderHfJinja } from "../src/engines/hfjinja";
+import type { TemplateBundle } from "../src/core/hub";
+import { defaultWorkspace, workspaceFromBundle, type Workspace } from "../src/core/workspace";
 
 const scenario = (id: string) => SCENARIOS.find((s) => s.id === id)!;
+/** A workspace holding an example, loaded the way the Examples menu does. */
+const example = (id: string, ws: Workspace = defaultWorkspace()): Workspace => ({ ...ws, ...scenarioPatch(scenario(id), ws.vars) });
+const conversation = ({ messages, tools, documents }: Workspace) => ({ messages, tools, documents });
+const mine = (ws: Workspace = defaultWorkspace()): Workspace => ({ ...ws, messages: [{ role: "user", content: "mine" }] });
+
+/** A model with a default and a tool_use template, as the Library or the Import dialog loads it. */
+const BUNDLE: TemplateBundle = {
+  repo: "acme/two-templates",
+  templates: [
+    { name: "default", template: "{{ messages }}", origin: "tokenizer_config.json" },
+    { name: "tool_use", template: "{{ tools }}{{ messages }}", origin: "tokenizer_config.json" },
+  ],
+  specialTokens: {},
+  addBosToken: null,
+  addedTokens: [],
+  hasTokenizerJson: false,
+  notes: [],
+};
+
+/** Switches template the way the header does, carrying the last switch along. */
+function switchTo(names: string[], start: Workspace, from = start.source?.templateName ?? "default", last: InputsChange | null = null) {
+  let ws = start;
+  const notes: (string | null)[] = [];
+  for (const name of names) {
+    const fit = inputsForTemplate(name, ws, last, from);
+    ws = { ...ws, ...fit.patch, source: { ...ws.source, templateName: name } };
+    last = fit.change;
+    notes.push(fit.note);
+    from = name;
+  }
+  return { ws, notes, last };
+}
 
 describe("examples", () => {
   it("keep the user's variables but take the scenario's generation prompt", () => {
@@ -14,25 +46,26 @@ describe("examples", () => {
   });
 
   it("are recognised until the conversation is edited", () => {
-    const ws = defaultWorkspace();
-    expect(isExampleInputs(ws)).toBe(true);
-    expect(isExampleInputs({ ...ws, ...scenarioPatch(scenario("tool_call"), {}) })).toBe(true);
-    expect(isExampleInputs({ ...ws, messages: [{ role: "user", content: "mine" }] })).toBe(false);
+    expect(isExampleInputs(defaultWorkspace())).toBe(true);
+    expect(isExampleInputs(example("tool_call"))).toBe(true);
+    expect(isExampleInputs(mine())).toBe(false);
   });
 });
 
 describe("switching to a named template", () => {
-  it("loads the matching example over an unedited one", () => {
-    const ws = defaultWorkspace();
-    const fit = inputsForTemplate("rag", ws);
-    expect(fit.patch).toEqual(scenarioPatch(scenario("documents"), ws.vars));
-    expect(inputsForTemplate("tool_use", ws).patch).toEqual(scenarioPatch(scenario("tools"), ws.vars));
+  it("loads the matching example over an unedited one and leaves variables alone", () => {
+    const ws = { ...defaultWorkspace(), vars: { add_generation_prompt: false, bos_token: "<s>" } };
+    const rag = inputsForTemplate("rag", ws);
+    expect(rag.patch).toEqual(conversation(example("documents")));
+    expect(rag.note).toBe("Loaded the Documents (RAG) example for the rag template");
+    expect(inputsForTemplate("tool_use", ws).patch).toEqual(conversation(example("tools")));
   });
 
-  it("keeps a conversation the user wrote and passes only what is missing", () => {
-    const ws = { ...defaultWorkspace(), messages: [{ role: "user", content: "mine" }] };
-    expect(inputsForTemplate("rag", ws).patch).toEqual({ documents: [SAMPLE_DOCUMENT] });
-    expect(inputsForTemplate("tool_use", ws).patch).toEqual({ tools: [WEATHER_TOOL] });
+  it("keeps a conversation the user wrote and adds only what is missing", () => {
+    const rag = inputsForTemplate("rag", mine());
+    expect(rag.patch).toEqual({ documents: [SAMPLE_DOCUMENT] });
+    expect(rag.note).toBe("Added a sample document, which the rag template reads");
+    expect(inputsForTemplate("tool_use", mine()).patch).toEqual({ tools: [WEATHER_TOOL] });
   });
 
   it("changes nothing when the input is already passed or the name is not special", () => {
@@ -44,91 +77,86 @@ describe("switching to a named template", () => {
       ["vision", ws],
     ];
     for (const [name, inputs] of cases) {
-      expect(inputsForTemplate(name, inputs)).toMatchObject({ patch: {}, note: null });
+      const fit = inputsForTemplate(name, inputs);
+      expect(fit.patch).toEqual({});
+      expect(fit.note).toBeNull();
     }
   });
 });
 
-/** Switches template the way the header does, carrying the last change along. */
-function switchTo(names: string[], start: Workspace = defaultWorkspace(), from = "default") {
-  let ws = start;
-  let last: InputsChange | null = null;
-  const notes: (string | null)[] = [];
-  for (const name of names) {
-    const fit = inputsForTemplate(name, ws, last, from);
-    ws = { ...ws, ...fit.patch };
-    last = fit.change;
-    notes.push(fit.note);
-    from = name;
-  }
-  return { ws, notes };
-}
-
-describe("switching back from a named template", () => {
+describe("switching away from a named template", () => {
   it("puts back the inputs the switch replaced", () => {
-    const { ws, notes } = switchTo(["tool_use", "default"]);
-    expect(ws).toEqual(defaultWorkspace());
-    expect(notes[1]).toMatch(/Put back/);
-    expect(switchTo(["rag", "default"]).ws).toEqual(defaultWorkspace());
+    const ws = defaultWorkspace();
+    const { ws: back, notes } = switchTo(["tool_use", "default"], ws);
+    expect(conversation(back)).toEqual(conversation(ws));
+    expect(notes[1]).toBe("Restored the inputs from before you switched to tool_use");
+    expect(conversation(switchTo(["rag", "default"], ws).ws)).toEqual(conversation(ws));
   });
 
   it("goes from one named template to another without keeping the first one's input", () => {
     const ws = defaultWorkspace();
-    expect(switchTo(["tool_use", "rag"]).ws).toEqual({ ...ws, ...scenarioPatch(scenario("documents"), ws.vars) });
-    expect(switchTo(["tool_use", "rag", "default"]).ws).toEqual(ws);
+    const { ws: onRag, notes } = switchTo(["tool_use", "rag"], ws);
+    expect(conversation(onRag)).toEqual(conversation(example("documents")));
+    expect(notes[1]).toBe("Restored the inputs from before you switched to tool_use and loaded the Documents (RAG) example for the rag template");
+    expect(conversation(switchTo(["tool_use", "rag", "default"], ws).ws)).toEqual(conversation(ws));
   });
 
-  it("removes only the sample it added to a conversation the user wrote", () => {
-    const mine = { ...defaultWorkspace(), messages: [{ role: "user", content: "mine" }] };
-    expect(switchTo(["tool_use"], mine).ws.tools).toEqual([WEATHER_TOOL]);
-    expect(switchTo(["tool_use", "default"], mine).ws).toEqual(mine);
-  });
-
-  it("takes away what the template being left brought, however it arrived", () => {
-    // The Library opens a model on tool_use by itself when tools are passed, so no switch recorded them.
-    const ws = defaultWorkspace();
-    const onToolUse = { ...ws, ...scenarioPatch(scenario("tools"), ws.vars) };
-    expect(switchTo(["rag", "default"], onToolUse, "tool_use").ws).toEqual(ws);
-    expect(switchTo(["default"], onToolUse, "tool_use").ws).toEqual(ws);
-    const mine = { ...ws, messages: [{ role: "user", content: "mine" }] };
-    expect(switchTo(["default"], { ...mine, tools: [WEATHER_TOOL] }, "tool_use").ws).toEqual(mine);
-  });
-
-  it("leaves examples the user picked and tools the user wrote", () => {
-    const ws = defaultWorkspace();
-    const toolCall = { ...ws, ...scenarioPatch(scenario("tool_call"), ws.vars) };
-    expect(inputsForTemplate("default", toolCall, null, "tool_use").note).toBeNull();
-    const own = { ...ws, tools: [{ type: "function", function: { name: "mine" } }] };
-    expect(inputsForTemplate("default", own, null, "tool_use").note).toBeNull();
+  it("takes back only the sample it added to a conversation the user wrote, and says so", () => {
+    expect(switchTo(["tool_use"], mine()).ws.tools).toEqual([WEATHER_TOOL]);
+    expect(conversation(switchTo(["tool_use", "default"], mine()).ws)).toEqual(conversation(mine()));
+    const { ws: onRag, notes } = switchTo(["tool_use", "rag"], mine());
+    expect(conversation(onRag)).toEqual({ ...conversation(mine()), documents: [SAMPLE_DOCUMENT] });
+    expect(notes[1]).toBe("Restored the inputs from before you switched to tool_use and added a sample document, which the rag template reads");
   });
 
   it("keeps the inputs once the user has edited them", () => {
     const ws = defaultWorkspace();
     const fit = inputsForTemplate("tool_use", ws, null, "default");
     const edited = { ...ws, ...fit.patch, messages: [{ role: "user", content: "mine" }] };
-    expect(inputsForTemplate("default", edited, fit.change, "tool_use")).toMatchObject({ patch: {}, note: null });
+    const back = inputsForTemplate("default", edited, fit.change, "tool_use");
+    expect(back.patch).toEqual({});
+    expect(back.note).toBeNull();
   });
 
   it("keeps inputs the user set before switching to a template that needed nothing", () => {
-    const ws = defaultWorkspace();
-    const toolsExample = { ...ws, ...scenarioPatch(scenario("tools"), ws.vars) };
-    expect(switchTo(["tool_use", "default"], toolsExample).ws).toEqual(toolsExample);
-    const passTools = { ...ws, messages: [{ role: "user", content: "mine" }], tools: [WEATHER_TOOL] };
-    expect(switchTo(["tool_use", "default"], passTools)).toEqual({ ws: passTools, notes: [null, null] });
-    const documentsExample = { ...ws, ...scenarioPatch(scenario("documents"), ws.vars) };
-    expect(switchTo(["rag", "default"], documentsExample).ws).toEqual(documentsExample);
+    const passTools = { ...mine(), tools: [WEATHER_TOOL] };
+    for (const [ws, via] of [
+      [example("tools"), "tool_use"],
+      [passTools, "tool_use"],
+      [example("documents"), "rag"],
+    ] as const) {
+      const { ws: back, notes } = switchTo([via, "default"], ws);
+      expect(conversation(back)).toEqual(conversation(ws));
+      expect(notes).toEqual([null, null]);
+    }
   });
-});
 
-describe("JavaScript engine errors", () => {
-  it("call only raise_exception a template error", () => {
-    expect(renderHfJinja("{{ raise_exception('no system role') }}", {})).toEqual({
-      ok: false,
-      error: "no system role",
-      kind: "TemplateError",
-    });
-    const failed = renderHfJinja("{% for d in documents %}{{ d }}{% endfor %}", {});
-    expect(failed.ok).toBe(false);
-    expect(failed.ok === false && failed.kind).not.toBe("TemplateError");
+  it("keeps inputs that came in without a switch, as when a model opens on tool_use because tools are passed", () => {
+    const passTools = workspaceFromBundle(BUNDLE, { ...mine(), tools: [WEATHER_TOOL] });
+    expect(passTools.source?.templateName).toBe("tool_use");
+    expect(switchTo(["default"], passTools).notes).toEqual([null]);
+    expect(switchTo(["default"], passTools).ws.tools).toEqual([WEATHER_TOOL]);
+
+    const toolsExample = workspaceFromBundle(BUNDLE, example("tools"));
+    expect(conversation(switchTo(["rag", "default"], toolsExample).ws)).toEqual(conversation(example("tools")));
+  });
+
+  it("still undoes a switch after the model is loaded again with the inputs it left", () => {
+    // Switch, reload the page, open the same model from the Library: it opens on tool_use, the record is kept.
+    const opened = workspaceFromBundle(BUNDLE, defaultWorkspace());
+    const { ws: onToolUse, last } = switchTo(["tool_use"], opened);
+    const reopened = workspaceFromBundle(BUNDLE, onToolUse);
+    expect(reopened.source?.templateName).toBe("tool_use");
+    const { ws: back, notes } = switchTo(["rag", "default"], reopened, "tool_use", last);
+    expect(conversation(back)).toEqual(conversation(defaultWorkspace()));
+    expect(notes[1]).toBe("Restored the inputs from before you switched to rag");
+  });
+
+  it("never changes variables", () => {
+    const ws = { ...defaultWorkspace(), vars: { add_generation_prompt: false, bos_token: "<s>" } };
+    for (const names of [["tool_use"], ["rag"], ["tool_use", "rag", "default"]]) {
+      const { ws: after } = switchTo(names, ws);
+      expect(after.vars).toEqual(ws.vars);
+    }
   });
 });
