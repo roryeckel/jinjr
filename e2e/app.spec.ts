@@ -165,6 +165,20 @@ test("saving again updates the saved template instead of adding another", async 
   await expect(page.getByRole("button", { name: /^Second/ })).toHaveCount(2);
 });
 
+test("real-model templates sit in family folders that open and close", async ({ page }) => {
+  await page.locator("header").getByRole("button", { name: "Library" }).click();
+  const folder = page.getByRole("button", { name: /^NVIDIA Nemotron/ });
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: /^Nemotron 3 Ultra/ })).toHaveCount(0);
+
+  await folder.click();
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("button", { name: /^Nemotron 3 Ultra/ })).toBeVisible();
+
+  await folder.click();
+  await expect(page.getByRole("button", { name: /^Nemotron 3 Ultra/ })).toHaveCount(0);
+});
+
 test("a template that does not parse lists its own variables, not the last valid ones", async ({ page }) => {
   await setTemplate(page, "{{ first_name }}");
   await pythonReady(page);

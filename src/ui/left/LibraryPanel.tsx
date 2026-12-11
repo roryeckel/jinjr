@@ -1,11 +1,11 @@
 /** Starting points: your saved templates, starter formats, and well-known models. */
-import { Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, Trash2 } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import { BUILDER_PRESETS, buildTemplate, FAMILIES } from "../../core/builder";
 import { HubError, importFromHub } from "../../core/hub";
 import { deleteSaved, listSaved, saveTemplate, type SavedTemplate } from "../../core/library";
 import { fromShared, toShared, workspaceFromBundle } from "../../core/workspace";
-import { GALLERY } from "../../gallery/models";
+import { GALLERY, type GalleryFamily } from "../../gallery/models";
 import { useStore } from "../../state/store";
 import { Button, IconButton } from "../kit";
 
@@ -14,6 +14,39 @@ function Heading({ children }: { children: React.ReactNode }) {
 }
 
 const rowClass = "block w-full rounded-md px-2 py-1.5 text-left hover:bg-sunken disabled:opacity-50";
+
+/** Model families the user has opened; kept for the session so closing the panel does not fold them again. */
+const openFamilies = new Set<string>();
+
+function FamilyFolder({ family, children }: { family: GalleryFamily; children: React.ReactNode }) {
+  const [open, setOpen] = useState(() => openFamilies.has(family.id));
+  const listId = useId();
+  const toggle = () => {
+    if (open) openFamilies.delete(family.id);
+    else openFamilies.add(family.id);
+    setOpen(!open);
+  };
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={listId}
+        className="flex w-full items-center gap-1 rounded-md px-1 py-1 text-left hover:bg-sunken"
+        onClick={toggle}
+      >
+        {open ? <ChevronDown size={13} className="text-muted" /> : <ChevronRight size={13} className="text-muted" />}
+        <span className="text-[12.5px] font-medium">{family.title}</span>
+        <span className="ml-auto text-[11px] text-faint">{family.models.length}</span>
+      </button>
+      {open && (
+        <div id={listId} className="ml-3 border-l border-line pl-1">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Loads a Hub repo's template into the workspace; shared with the import dialog. */
 export async function loadRepo(repo: string, revision?: string): Promise<string | null> {
@@ -105,24 +138,28 @@ export function LibraryPanel() {
 
       <Heading>From real models</Heading>
       {error && <p className="mb-1 rounded-md bg-accent-soft px-2 py-1.5 text-[12px] text-accent">{error}</p>}
-      {GALLERY.map((model) => (
-        <button
-          key={model.repo}
-          type="button"
-          disabled={loading !== null}
-          className={rowClass}
-          onClick={async () => {
-            setLoading(model.repo);
-            setError(await loadRepo(model.repo));
-            setLoading(null);
-          }}
-        >
-          <span className="block text-[12.5px] font-medium">
-            {model.title} {loading === model.repo && <span className="font-normal text-muted">loading…</span>}
-          </span>
-          <span className="block font-mono text-[10.5px] text-faint">{model.repo}</span>
-          <span className="block text-[11.5px] text-muted">{model.note}</span>
-        </button>
+      {GALLERY.map((family) => (
+        <FamilyFolder key={family.id} family={family}>
+          {family.models.map((model) => (
+            <button
+              key={model.repo}
+              type="button"
+              disabled={loading !== null}
+              className={rowClass}
+              onClick={async () => {
+                setLoading(model.repo);
+                setError(await loadRepo(model.repo));
+                setLoading(null);
+              }}
+            >
+              <span className="block text-[12.5px] font-medium">
+                {model.title} {loading === model.repo && <span className="font-normal text-muted">loading…</span>}
+              </span>
+              <span className="block font-mono text-[10.5px] text-faint">{model.repo}</span>
+              <span className="block text-[11.5px] text-muted">{model.note}</span>
+            </button>
+          ))}
+        </FamilyFolder>
       ))}
       <p className="mt-2 px-2 text-[11.5px] text-faint">Templates are downloaded from the Hugging Face Hub when you click; each belongs to its model's repo and licence.</p>
     </div>

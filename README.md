@@ -34,6 +34,7 @@ It is a static site. There is no server: templates render in your browser.
 
 **Build and share**
 
+- Start from a real model: the Library lists 28 models whose templates are worth reading, from Zephyr to Nemotron 3 Ultra, in one folder per family. Each template is downloaded from the Hub when you click it.
 - Import from the Hugging Face Hub by model id (named templates, `chat_template.jinja`, GGUF files), from a file (`.jinja`, `tokenizer_config.json`, `.gguf`, ...), or by pasting.
 - A builder that writes a clean, commented template from a few choices (ChatML, header tokens, `[INST]` blocks or turn markers; system prompt, tools, reasoning, BOS).
 - Save templates in the browser, export as `.jinja`, `chat_template.json`, a patched `tokenizer_config.json` or a Python snippet, and share a link that carries the template and inputs in the URL.
@@ -57,9 +58,9 @@ Because this works on the template text, it is the same for both engines.
 
 ## How faithful is it?
 
-- `src/engines/transformers_env.py` mirrors the environment in `transformers/utils/chat_template_utils.py`. `pnpm parity` renders every template in the corpus with both and fails on any difference. It was last run against transformers 5.27.0: 429 cases, all identical.
+- `src/engines/transformers_env.py` mirrors the environment in `transformers/utils/chat_template_utils.py`. `pnpm parity` renders every template in the corpus with both and fails on any difference. It was last run against transformers 5.27.0: 594 cases, all identical.
 - The lexer and whitespace rules are fuzzed against real Jinja2 with 2,000 random templates.
-- The tracer is run over the templates of 36 popular models in ten scenarios; every render that succeeds must be traced exactly.
+- The tracer is run over the templates of 51 popular models in ten scenarios; every render that succeeds must be traced exactly.
 - Every example in the reference and every lesson solution is rendered against real Jinja2 in the test suite.
 
 The corpus is downloaded on demand (`pnpm corpus`) and is not part of this repository, because each template belongs to its model's licence.

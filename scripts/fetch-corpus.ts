@@ -45,6 +45,21 @@ const MODELS = [
   "01-ai/Yi-1.5-9B-Chat",
   "internlm/internlm3-8b-instruct",
   "allenai/OLMo-2-1124-7B-Instruct",
+  "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
+  "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16",
+  "Qwen/Qwen3.8-27B",
+  "mistralai/Mistral-Large-4-1T-A52B",
+  "google/gemma-4-31B-it",
+  "deepseek-ai/DeepSeek-V4.1-Flash",
+  "zai-org/GLM-5.3",
+  "zai-org/GLM-5.3-Flash",
+  "moonshotai/Kimi-K2.6",
+  "MiniMaxAI/MiniMax-M3",
+  "CohereLabs/command-a-plus-05-2026-bf16",
+  "ibm-granite/granite-4.2-8b",
+  "NousResearch/Hermes-4.3-36B",
+  "LiquidAI/LFM3-1.7B",
+  "allenai/Olmo-3-7B-Think",
 ];
 
 const DIR = fileURLToPath(new URL("../tests/corpus/.cache/", import.meta.url));
