@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { SAMPLE_DOCUMENT, SCENARIOS, WEATHER_TOOL } from "../src/core/analyze/scenarios";
-import { inputsForTemplate, isExampleInputs, parseInputsChange, scenarioPatch, type InputsChange } from "../src/core/examples";
-import { defaultWorkspace, workspaceFromBundle, type Workspace } from "../src/core/workspace";
+import { judge, SAMPLE_DOCUMENT, SAMPLE_TOOL_CALL, SCENARIOS, WEATHER_TOOL } from "../src/core/analyze/scenarios";
+import { inputsForTemplate, isExampleInputs, nextToolMessage, parseInputsChange, scenarioPatch, type InputsChange } from "../src/core/examples";
+import { defaultWorkspace, workspaceFromBundle, type Message, type Workspace } from "../src/core/workspace";
 import { modelBundle } from "./helpers/bundle";
 
 const scenario = (id: string) => SCENARIOS.find((s) => s.id === id)!;
@@ -37,6 +37,66 @@ describe("examples", () => {
     expect(isExampleInputs(defaultWorkspace())).toBe(true);
     expect(isExampleInputs(example("tool_call"))).toBe(true);
     expect(isExampleInputs(mine())).toBe(false);
+  });
+});
+
+describe("the sample tool call", () => {
+  it("has an id Mistral's templates accept, and the tool-call example uses it", () => {
+    expect(SAMPLE_TOOL_CALL.id).toMatch(/^[a-zA-Z0-9]{9}$/);
+    const messages = scenario("tool_call").context.messages as Message[];
+    expect(messages[1].tool_calls).toEqual([SAMPLE_TOOL_CALL]);
+    expect(messages[2].tool_call_id).toBe(SAMPLE_TOOL_CALL.id);
+  });
+
+  it("is judged by an argument that appears nowhere else in the example", () => {
+    const toolCall = scenario("tool_call");
+    const argument = toolCall.probes.find((p) => p.label === "tool call arguments")!.text;
+    const { tool_calls: _calls, ...rest } = (toolCall.context.messages as Message[])[1];
+    const elsewhere = JSON.stringify({ ...toolCall.context, messages: (toolCall.context.messages as Message[]).map((m, i) => (i === 1 ? rest : m)) });
+    expect(elsewhere).not.toContain(argument);
+    expect(judge(toolCall, { ok: true, output: "user: What's the weather in Lisbon? tool: clear" }).status).toBe("dropped");
+  });
+});
+
+describe("a printed list of content parts", () => {
+  it("is reported, from either engine", () => {
+    const multimodal = scenario("multimodal");
+    for (const output of [`[{'type': 'image'}, {'type': 'text', 'text': "What's the weather in Lisbon?"}]`, `{"type": "image"},{"type": "text", "text": "What's the weather in Lisbon?"}`]) {
+      expect(judge(multimodal, { ok: true, output }).status).toBe("stringified");
+    }
+    expect(judge(multimodal, { ok: true, output: "<image>What's the weather in Lisbon?" }).status).toBe("ok");
+  });
+});
+
+describe("a tool message added in the Messages tab", () => {
+  const call = (id: string | undefined, name: string) => ({ ...(id ? { id } : {}), type: "function", function: { name, arguments: {} } });
+  const asked = (...calls: object[]): Message[] => [{ role: "user", content: "Hi" }, { role: "assistant", content: "", tool_calls: calls }];
+
+  it("answers the first call of the last assistant turn that has no answer yet", () => {
+    const messages = asked(call("aaaaaaaa1", "first"), call("bbbbbbbb2", "second"));
+    expect(nextToolMessage(messages)).toEqual({ role: "tool", tool_call_id: "aaaaaaaa1", name: "first", content: "" });
+    messages.push({ role: "tool", tool_call_id: "aaaaaaaa1", content: "1" });
+    expect(nextToolMessage(messages)).toEqual({ role: "tool", tool_call_id: "bbbbbbbb2", name: "second", content: "" });
+    // Answers are matched by id, not by position.
+    const outOfOrder = [...asked(call("aaaaaaaa1", "first"), call("bbbbbbbb2", "second")), { role: "tool", tool_call_id: "bbbbbbbb2", content: "2" }];
+    expect(nextToolMessage(outOfOrder).tool_call_id).toBe("aaaaaaaa1");
+  });
+
+  it("matches answers by position when the calls have no ids", () => {
+    const messages = [...asked(call(undefined, "first"), call(undefined, "second")), { role: "tool", content: "1" }];
+    expect(nextToolMessage(messages)).toEqual({ role: "tool", name: "second", content: "" });
+  });
+
+  it("looks only at the last assistant turn", () => {
+    const messages = [...asked(call("aaaaaaaa1", "old")), { role: "tool", tool_call_id: "aaaaaaaa1", content: "1" }, ...asked(call("cccccccc3", "new"))];
+    expect(nextToolMessage(messages).name).toBe("new");
+  });
+
+  it("falls back to the sample call when there is nothing to answer", () => {
+    const sample = { role: "tool", tool_call_id: SAMPLE_TOOL_CALL.id, name: "get_weather", content: "" };
+    expect(nextToolMessage([])).toEqual(sample);
+    expect(nextToolMessage([{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello" }])).toEqual(sample);
+    expect(nextToolMessage([...asked(call("aaaaaaaa1", "first")), { role: "tool", tool_call_id: "aaaaaaaa1", content: "1" }])).toEqual(sample);
   });
 });
 

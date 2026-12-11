@@ -19,6 +19,8 @@ export interface Scenario {
   description: string;
   context: RenderContext;
   probes: Probe[];
+  /** Matches the output when the template printed an input as raw data instead of formatting it. */
+  raw?: RegExp;
 }
 
 const SYSTEM = "You are Sparrow, a terse assistant.";
@@ -45,6 +47,19 @@ export const WEATHER_TOOL = {
 };
 
 export const SAMPLE_DOCUMENT = { doc_id: 1, title: "Lisbon forecast", text: "Clear skies all week in Lisbon." };
+
+/** Mistral's templates accept only ids of nine letters and digits, as its API makes them. */
+export const SAMPLE_TOOL_CALL_ID = "9Ae3bDc2F";
+
+/**
+ * The sample call. Its argument, "Lisboa", is written nowhere else in the
+ * sample conversation, so finding it in the output shows the call was printed.
+ */
+export const SAMPLE_TOOL_CALL = {
+  id: SAMPLE_TOOL_CALL_ID,
+  type: "function",
+  function: { name: "get_weather", arguments: { city: "Lisboa" } },
+};
 
 const user = (content: unknown) => ({ role: "user", content });
 const assistant = (content: string, extra: object = {}) => ({ role: "assistant", content, ...extra });
@@ -112,16 +127,14 @@ export const SCENARIOS: Scenario[] = [
     context: {
       messages: [
         user(USER_1),
-        assistant("", {
-          tool_calls: [{ id: "call_1", type: "function", function: { name: "get_weather", arguments: { city: "Lisbon" } } }],
-        }),
-        { role: "tool", tool_call_id: "call_1", name: "get_weather", content: TOOL_RESULT },
+        assistant("", { tool_calls: [SAMPLE_TOOL_CALL] }),
+        { role: "tool", tool_call_id: SAMPLE_TOOL_CALL_ID, name: "get_weather", content: TOOL_RESULT },
       ],
       tools: [WEATHER_TOOL],
       add_generation_prompt: true,
     },
     probes: [
-      { label: "tool call arguments", text: "Lisbon" },
+      { label: "tool call arguments", text: "Lisboa" },
       { label: "tool result", text: "clear" },
     ],
   },
@@ -147,6 +160,8 @@ export const SCENARIOS: Scenario[] = [
       add_generation_prompt: true,
     },
     probes: [{ label: "text part", text: USER_1 }],
+    // The list of parts printed as it is: {"type": "image"} in JSON or {'type': 'image'} from Python.
+    raw: /['"]type['"]\s*:\s*['"]image['"]/,
   },
   {
     id: "documents",
@@ -164,6 +179,8 @@ export const SCENARIOS: Scenario[] = [
 export type ScenarioOutcome =
   | { status: "ok"; output: string }
   | { status: "dropped"; output: string; missing: string[] }
+  /** Rendered, but the template printed an input as raw data, such as the list of content parts. */
+  | { status: "stringified"; output: string }
   | { status: "error"; error: string }
   | { status: "unavailable" };
 
@@ -176,6 +193,7 @@ function appears(output: string, text: string): boolean {
 
 export function judge(scenario: Scenario, result: { ok: true; output: string } | { ok: false; error: string }): ScenarioOutcome {
   if (!result.ok) return { status: "error", error: result.error };
+  if (scenario.raw?.test(result.output)) return { status: "stringified", output: result.output };
   const missing = scenario.probes.filter((p) => !appears(result.output, p.text)).map((p) => p.label);
   return missing.length ? { status: "dropped", output: result.output, missing } : { status: "ok", output: result.output };
 }

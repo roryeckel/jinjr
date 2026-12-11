@@ -2,8 +2,30 @@
  * Loading the example conversations into a workspace, and fitting the inputs to
  * a model's named template (`rag`, `tool_use`) when the user switches to one.
  */
-import { SAMPLE_DOCUMENT, SCENARIOS, WEATHER_TOOL, type Scenario } from "./analyze/scenarios";
+import { SAMPLE_DOCUMENT, SAMPLE_TOOL_CALL, SCENARIOS, WEATHER_TOOL, type Scenario } from "./analyze/scenarios";
 import { defaultWorkspace, isRecord, type Message, type Workspace } from "./workspace";
+
+/**
+ * The tool message "Add tool" appends: the answer to the first call of the last
+ * assistant message that no tool message after it answers yet. Answers are
+ * matched to calls by tool_call_id, or by position when the calls have no ids.
+ * With no call to answer it falls back to the sample call's id and name.
+ */
+export function nextToolMessage(messages: Message[]): Message {
+  const at = messages.findLastIndex((message) => message.role === "assistant");
+  const calls = at === -1 || !Array.isArray(messages[at].tool_calls) ? [] : (messages[at].tool_calls as unknown[]).filter(isRecord);
+  const answers = messages.slice(at + 1).filter((message) => message.role === "tool");
+  const answered = new Set(answers.map((message) => message.tool_call_id).filter((id) => typeof id === "string"));
+  const open = calls.find((call, i) => (typeof call.id === "string" ? !answered.has(call.id) : i >= answers.length));
+  if (!open) return { role: "tool", tool_call_id: SAMPLE_TOOL_CALL.id, name: SAMPLE_TOOL_CALL.function.name, content: "" };
+  const name = isRecord(open.function) && typeof open.function.name === "string" ? open.function.name : undefined;
+  return {
+    role: "tool",
+    ...(typeof open.id === "string" ? { tool_call_id: open.id } : {}),
+    ...(name !== undefined ? { name } : {}),
+    content: "",
+  };
+}
 
 type Inputs = Pick<Workspace, "messages" | "tools" | "documents" | "vars">;
 

@@ -518,7 +518,7 @@ Each entry of \`tool_calls\` has the shape \`{"type": "function", "function": {"
 {%- endif %}
 \`\`\`
 
-Most assistant messages have no \`tool_calls\`, and a message that only calls tools may have no \`content\`. A missing key counts as false in an \`if\`, which is why the example tests \`message.tool_calls\` before looping, and why the starter tests \`message.content\` before printing it.
+Most assistant messages have no \`tool_calls\`, and a message that only calls tools may have empty or no \`content\`. An empty string and a missing key both count as false in an \`if\`, which is why the example tests \`message.tool_calls\` before looping, and why the starter tests \`message.content\` before printing it.
 
 The format in this exercise puts JSON between \`<tools>\`, \`<tool_call>\` and \`<tool_response>\` tags. It is modelled on the format of the Hermes and Qwen models. Other models use different markers, but the template techniques are the same. Note how the starter's assistant branch begins each piece with \`'\\n'\` instead of ending the previous one with it: that way the turn comes out right whether it has content, tool calls or both.`,
   task: "Match the target: add the tools section to the system turn when `tools` is given, write each assistant tool call as a `<tool_call>` block, and wrap the content of a `tool` message in `<tool_response>` tags. Use `tojson` for the tool definitions and for the call arguments; in this exercise the conversation always starts with a system message.",
@@ -581,13 +581,14 @@ The format in this exercise puts JSON between \`<tools>\`, \`<tool_call>\` and \
       { role: "user", content: "Is it warmer in Paris or in Oslo right now?" },
       {
         role: "assistant",
+        content: "",
         tool_calls: [
-          { type: "function", function: { name: "get_weather", arguments: { city: "Paris" } } },
-          { type: "function", function: { name: "get_weather", arguments: { city: "Oslo" } } },
+          { id: "pAr15Wx01", type: "function", function: { name: "get_weather", arguments: { city: "Paris" } } },
+          { id: "o5L0qTz02", type: "function", function: { name: "get_weather", arguments: { city: "Oslo" } } },
         ],
       },
-      { role: "tool", content: '{"temperature": 18, "sky": "cloudy"}' },
-      { role: "tool", content: '{"temperature": 9, "sky": "clear"}' },
+      { role: "tool", tool_call_id: "pAr15Wx01", content: '{"temperature": 18, "sky": "cloudy"}' },
+      { role: "tool", tool_call_id: "o5L0qTz02", content: '{"temperature": 9, "sky": "clear"}' },
     ],
     tools: [WEATHER_TOOL],
     add_generation_prompt: true,
@@ -658,10 +659,10 @@ The format in this exercise puts JSON between \`<tools>\`, \`<tool_call>\` and \
             role: "assistant",
             content: "Let me calculate that.",
             tool_calls: [
-              { type: "function", function: { name: "calculate", arguments: { expression: "0.125 * 80", digits: 2 } } },
+              { id: "cA1cU8x03", type: "function", function: { name: "calculate", arguments: { expression: "0.125 * 80", digits: 2 } } },
             ],
           },
-          { role: "tool", content: "10.0" },
+          { role: "tool", tool_call_id: "cA1cU8x03", content: "10.0" },
           { role: "assistant", content: "12.5 % of 80 is 10." },
         ],
         tools: [
@@ -672,7 +673,10 @@ The format in this exercise puts JSON between \`<tools>\`, \`<tool_call>\` and \
               description: "Evaluate an arithmetic expression.",
               parameters: {
                 type: "object",
-                properties: { expression: { type: "string" }, digits: { type: "integer" } },
+                properties: {
+                  expression: { type: "string", description: "The expression, e.g. 2 * (3 + 4)" },
+                  digits: { type: "integer", description: "Decimal places to round to" },
+                },
                 required: ["expression"],
               },
             },
@@ -690,7 +694,8 @@ The format in this exercise puts JSON between \`<tools>\`, \`<tool_call>\` and \
         "# Tools\n" +
         "<tools>\n" +
         '{"type": "function", "function": {"name": "calculate", "description": "Evaluate an arithmetic expression.", ' +
-        '"parameters": {"type": "object", "properties": {"expression": {"type": "string"}, "digits": {"type": "integer"}}, ' +
+        '"parameters": {"type": "object", "properties": {"expression": {"type": "string", "description": "The expression, e.g. 2 * (3 + 4)"}, ' +
+        '"digits": {"type": "integer", "description": "Decimal places to round to"}}, ' +
         '"required": ["expression"]}}}\n' +
         WEATHER_TOOL_JSON +
         "\n" +

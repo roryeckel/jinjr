@@ -1,9 +1,9 @@
 /** Everything the template receives: the conversation, tools, and variables. */
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { SAMPLE_DOCUMENT, SCENARIOS, WEATHER_TOOL } from "../core/analyze/scenarios";
+import { SAMPLE_DOCUMENT, SAMPLE_TOOL_CALL, SCENARIOS, WEATHER_TOOL } from "../core/analyze/scenarios";
 import { ALWAYS_PASSED, KNOWN_VARIABLES, variableKind } from "../core/analyze/variables";
-import { scenarioPatch } from "../core/examples";
+import { nextToolMessage, scenarioPatch } from "../core/examples";
 import { buildContext, type Message } from "../core/workspace";
 import { useStore } from "../state/store";
 import { Badge, Button, cx, IconButton, inputClass, Menu, MenuItem, Pane, Tabs, textareaClass, Toggle } from "./kit";
@@ -17,7 +17,7 @@ const EXTRA_FIELDS: Record<string, { label: string; hint: string; json?: boolean
   tool_call_id: { label: "tool_call_id", hint: "Which call this tool message answers." },
   name: { label: "name", hint: "Tool or speaker name." },
 };
-const SAMPLE_TOOL_CALLS = [{ id: "call_1", type: "function", function: { name: "get_weather", arguments: { city: "Lisbon" } } }];
+const SAMPLE_TOOL_CALLS = [SAMPLE_TOOL_CALL];
 
 /** A text area holding JSON that only reports a value upward when it parses. */
 function JsonArea({
@@ -205,8 +205,8 @@ function MessagesTab() {
   const messages = useStore((s) => s.ws.messages);
   const patchWs = useStore((s) => s.patchWs);
   const add = (role: string) => {
-    const message: Message =
-      role === "tool" ? { role, tool_call_id: "call_1", name: "get_weather", content: "" } : { role, content: "" };
+    // A tool message answers the next call of the last assistant turn.
+    const message: Message = role === "tool" ? nextToolMessage(messages) : { role, content: "" };
     patchWs({ messages: [...messages, message] });
   };
   const last = messages[messages.length - 1]?.role;

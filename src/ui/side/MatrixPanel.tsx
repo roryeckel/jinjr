@@ -23,6 +23,16 @@ function Cell({ outcome }: { outcome: ScenarioOutcome | undefined }) {
       </span>
     );
   }
+  if (outcome.status === "stringified") {
+    return (
+      <span
+        className="inline-flex items-start gap-1 text-warn"
+        title={'The template printed the list of content parts itself, so the model would read raw data such as {"type": "image"} instead of the text and an image.'}
+      >
+        <AlertTriangle size={13} className="mt-0.5 shrink-0" /> prints the parts as data
+      </span>
+    );
+  }
   return (
     <span className="inline-flex items-start gap-1 text-accent" title={outcome.error}>
       <X size={13} className="mt-0.5 shrink-0" /> <span className="line-clamp-2">{outcome.error}</span>
@@ -97,7 +107,7 @@ export function MatrixPanel() {
         </tbody>
       </table>
       <p className="p-3 text-[11.5px] text-faint">
-        Each row renders a small standard conversation with this template. “Drops” means it rendered, but that input is missing from the prompt, so the model would never see it.
+        Each row renders a small standard conversation with this template. “Drops” means it rendered, but that input is missing from the prompt, so the model would never see it. “Prints the parts as data” means the template wrote the list of content parts into the prompt as it is, instead of its text.
       </p>
     </div>
   );

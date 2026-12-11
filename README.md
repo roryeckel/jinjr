@@ -26,7 +26,7 @@ It is a static site. There is no server: templates render in your browser.
 
 **Check**
 
-- **Capability matrix.** Runs ten kinds of conversation (system prompt, tools, tool calls, reasoning, images, documents, ...) through both engines and shows which work, which fail and which silently drop content.
+- **Capability matrix.** Runs ten kinds of conversation (system prompt, tools, tool calls, reasoning, images, documents, ...) through both engines and shows which work, which fail, which silently drop content and which print a message's list of content parts as raw data instead of its text.
 - **Lints.** Doubled BOS, an ignored generation prompt, history rewriting that breaks prompt caching (prefix stability), `strftime_now`, constructs transformers.js cannot run, and more.
 - **Diff** between engines, with and without the generation prompt, and across turns.
 - **Tokens.** Load the model's tokenizer to see token boundaries, ids and the count.
