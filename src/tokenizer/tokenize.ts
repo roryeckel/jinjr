@@ -1,5 +1,6 @@
 /** Tokenizing the rendered prompt with the model's own tokenizer, in the browser. */
 import type { Tokenizer } from "@huggingface/tokenizers";
+import { hubAuthHeaders, refusalMessage } from "../core/hub";
 
 export interface LoadedTokenizer {
   repo: string;
@@ -19,10 +20,9 @@ export interface TokenPiece {
 const cache = new Map<string, Promise<LoadedTokenizer>>();
 
 async function fetchJson(url: string, token?: string): Promise<any> {
-  const response = await fetch(url, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
-  if (response.status === 401 || response.status === 403) {
-    throw new Error("This repo is gated. Add a Hugging Face token in Settings to load its tokenizer.");
-  }
+  const headers = hubAuthHeaders(token);
+  const response = await fetch(url, headers ? { headers } : undefined);
+  if (response.status === 401 || response.status === 403) throw new Error(refusalMessage(response, token));
   if (!response.ok) throw new Error(`Could not load ${url.split("/").pop()} (HTTP ${response.status}).`);
   return response.json();
 }

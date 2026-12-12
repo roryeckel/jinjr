@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isHubUrl } from "../src/core/gguf";
-import { HubError, importFromHub, maybeUnescape, parseTemplateFile } from "../src/core/hub";
+import { HubError, importFromHub, maybeUnescape, parseTemplateFile, refusalMessage } from "../src/core/hub";
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 const status = (code: number) => new Response("", { status: code });
@@ -73,6 +73,28 @@ describe("importing from the Hub", () => {
     expect(failure).toBeInstanceOf(HubError);
     expect((failure as HubError).status).toBe(401);
     expect((failure as HubError).message).toMatch(/gated or private/);
+  });
+
+  it("tells a token the Hub turned away from no token at all, and passes on the Hub's reason", async () => {
+    const reason = "Access to model acme/gated is restricted and you are not in the authorized list.";
+    const sent: (string | null)[] = [];
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(new Headers(init?.headers).get("authorization"));
+      return String(input).includes("/api/models/")
+        ? json({ id: "acme/gated", config: {}, siblings: [{ rfilename: "tokenizer_config.json" }] })
+        : new Response("", { status: 403, headers: { "X-Error-Message": reason } });
+    }) as typeof globalThis.fetch;
+    const failure = (await importFromHub("acme/gated", { token: " hf_abc\n", fetch }).catch((err: unknown) => err)) as HubError;
+    expect(failure.status).toBe(403);
+    expect(failure.message).not.toMatch(/Add a Hugging Face token/);
+    expect(failure.message).toMatch(/accept its terms/);
+    expect(failure.message).toContain(reason);
+    expect(sent.every((value) => value === "Bearer hf_abc")).toBe(true);
+  });
+
+  it("says when the Hub did not accept the token", () => {
+    expect(refusalMessage(status(401), "hf_old")).toMatch(/did not accept your token/);
+    expect(refusalMessage(status(401), "  ")).toMatch(/Add a Hugging Face token/);
   });
 
   it("still reports a repo without a template as such", async () => {
