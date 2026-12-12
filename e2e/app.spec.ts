@@ -259,7 +259,7 @@ test("the capability matrix tries every kind of conversation", async ({ page }) 
 });
 
 test("a lesson is solved when the output matches its target", async ({ page }) => {
-  await page.locator("header").getByRole("button", { name: "Learn" }).click();
+  await page.locator("header").getByRole("button", { name: "Learn", exact: true }).click();
   await page.getByText("The messages loop").click();
   await expect(page.getByText("Your task")).toBeVisible();
   await setTemplate(page, "{% for message in messages %}\n{{ message.role }}: {{ message.content }}\n{% endfor %}");
@@ -267,7 +267,7 @@ test("a lesson is solved when the output matches its target", async ({ page }) =
 });
 
 test("a template imported during a lesson replaces the lesson and is kept", async ({ page }) => {
-  await page.locator("header").getByRole("button", { name: "Learn" }).click();
+  await page.locator("header").getByRole("button", { name: "Learn", exact: true }).click();
   await page.getByText("The messages loop").click();
   await expect(page.getByText("Your task")).toBeVisible();
   await expect(page.locator("header").getByText("lesson", { exact: true })).toBeVisible();
@@ -294,7 +294,7 @@ test("saving again updates the saved template instead of adding another", async 
   await save.click();
   await expect(page.getByRole("status")).toContainText("Updated “ChatML starter”");
 
-  await page.locator("header").getByRole("button", { name: "Library" }).click();
+  await page.locator("header").getByRole("button", { name: "Library", exact: true }).click();
   await expect(page.getByRole("button", { name: /^ChatML starter/ })).toHaveCount(1);
 
   // Saving under a new name keeps the earlier entry.
@@ -312,7 +312,7 @@ test("saving again updates the saved template instead of adding another", async 
   await expect(page.getByRole("status")).toContainText("Updated “Second”");
 
   // A different template that happens to carry a saved name does not replace that entry.
-  await page.locator("header").getByRole("button", { name: "Library" }).click();
+  await page.locator("header").getByRole("button", { name: "Library", exact: true }).click();
   await page.getByRole("button", { name: /^Header tokens/ }).click();
   await page.getByLabel("Template name").fill("Second");
   await save.click();
@@ -321,7 +321,7 @@ test("saving again updates the saved template instead of adding another", async 
 });
 
 test("real-model templates sit in family folders that open and close", async ({ page }) => {
-  await page.locator("header").getByRole("button", { name: "Library" }).click();
+  await page.locator("header").getByRole("button", { name: "Library", exact: true }).click();
   const folder = page.getByRole("button", { name: /^NVIDIA Nemotron/ });
   await expect(folder).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByRole("button", { name: /^Nemotron 3 Ultra/ })).toHaveCount(0);
@@ -457,7 +457,7 @@ test("a divider announces its real limits from the moment it appears", async ({ 
 test("the side panel opens beside the editor without rebuilding it, and its width can be dragged", async ({ page }) => {
   // Mark the editor's element: if the layout rebuilt the editor, the mark (and the undo history) would be gone.
   await page.locator(".cm-editor").first().evaluate((editor) => editor.setAttribute("data-same", "yes"));
-  const library = page.locator("header").getByRole("button", { name: "Library" });
+  const library = page.locator("header").getByRole("button", { name: "Library", exact: true });
   await library.click();
   await expect(pane(page, "Library")).toBeVisible();
   const start = await box(page, "Library");
@@ -490,11 +490,11 @@ test("the side panel opens beside the editor without rebuilding it, and its widt
 
 test("pane headers stay on one row while their controls fit", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.locator("header").getByRole("button", { name: "Library" }).click();
+  await page.locator("header").getByRole("button", { name: "Library", exact: true }).click();
   await expect(pane(page, "Library")).toBeVisible();
   expect((await pane(page, "Tools").locator("header").boundingBox())!.height).toBeLessThan(40);
   // Side by side, the two headers of a row are the same height.
-  await page.locator("header").getByRole("button", { name: "Library" }).click();
+  await page.locator("header").getByRole("button", { name: "Library", exact: true }).click();
   const heights = await Promise.all(["Inputs", "Tools"].map(async (title) => (await pane(page, title).locator("header").boundingBox())!.height));
   expect(heights[0]).toBe(heights[1]);
 });
