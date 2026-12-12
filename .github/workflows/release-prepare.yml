@@ -8,6 +8,9 @@ name: Release prepare
 # opens. That is safe, because stage 2 runs the full suite on the merge commit
 # before it drafts anything. To also see CI on the PR itself, add a RELEASE_PAT
 # secret (fine-grained: this repo, Contents RW + Pull requests RW).
+#
+# GitHub lists a workflow in the Actions tab only after a push to the default
+# branch that touches its file. If this one is missing there, push a change to it.
 on:
   workflow_dispatch:
     inputs:
