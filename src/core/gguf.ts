@@ -7,7 +7,7 @@
  * which fetches the header with HTTP range requests.
  */
 import { normalizeNewlines } from "./lexer";
-import type { TemplateBundle } from "./hub";
+import { hubAuthHeaders, type TemplateBundle } from "./hub";
 
 const MAX_HEADER_BYTES = 64 * 1024 * 1024;
 
@@ -171,7 +171,7 @@ export async function importGgufUrl(address: string, token?: string): Promise<Te
   const url = ggufFileUrl(address);
   const { gguf } = await import("@huggingface/gguf");
   // A .gguf URL can point anywhere; the token goes to the Hub and nowhere else.
-  const headers = token && isHubUrl(url) ? { Authorization: `Bearer ${token}` } : undefined;
+  const headers = isHubUrl(url) ? hubAuthHeaders(token) : undefined;
   const { metadata } = await gguf(url, headers ? { additionalFetchHeaders: headers } : undefined);
   return bundleFromGgufMetadata(metadata as Record<string, unknown>, url.split("/").pop() ?? "GGUF");
 }

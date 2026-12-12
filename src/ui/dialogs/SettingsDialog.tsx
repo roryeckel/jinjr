@@ -42,7 +42,7 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
           value={hfToken}
           onChange={(v) => setSetting("hfToken", v)}
           placeholder="hf_…"
-          note="Only needed for private repos and for tokenizer files of gated models. A read-only token is enough. Sent only to huggingface.co."
+          note="Only needed for private repos and for tokenizer files of gated models. A read-only token is enough, once its account has accepted the model's terms on Hugging Face. Sent only to huggingface.co."
         />
         <Secret
           label="OpenRouter API key"

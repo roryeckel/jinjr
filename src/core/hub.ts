@@ -177,18 +177,35 @@ export interface HubOptions {
   fetch?: typeof fetch;
 }
 
+/** The headers that carry a Hub token; none without one. A pasted token often brings stray spaces. */
+export function hubAuthHeaders(token?: string): Record<string, string> | undefined {
+  const value = token?.trim();
+  return value ? { Authorization: `Bearer ${value}` } : undefined;
+}
+
+/**
+ * What to say when the Hub refuses a request (401 or 403). It answers 401 when
+ * it does not take the request as signed in, and 403 when the token is good
+ * but cannot read the repo: terms not accepted, access not yet granted, or a
+ * fine-grained token without access to gated repos. Its own reason, in the
+ * X-Error-Message header, names which, so it is passed on.
+ */
+export function refusalMessage(response: Response, token?: string): string {
+  if (!token?.trim()) return "This repo is gated or private. Add a Hugging Face token in Settings to read it.";
+  const advice =
+    response.status === 401
+      ? "Hugging Face did not accept your token. Check it in Settings: it may be mistyped, expired or revoked."
+      : "Your token cannot read this repo. Open the repo on Hugging Face, signed in as the token's owner, and accept its terms.";
+  const reason = response.headers.get("x-error-message")?.trim();
+  return reason ? `${advice} Hugging Face says: ${reason}` : advice;
+}
+
 async function hubFetch(url: string, opts: HubOptions): Promise<Response> {
   const doFetch = opts.fetch ?? fetch;
-  const response = await doFetch(url, opts.token ? { headers: { Authorization: `Bearer ${opts.token}` } } : undefined);
+  const headers = hubAuthHeaders(opts.token);
+  const response = await doFetch(url, headers ? { headers } : undefined);
   if (response.ok) return response;
-  if (response.status === 401 || response.status === 403) {
-    throw new HubError(
-      opts.token
-        ? "Hugging Face refused access. Check that your token can read this repo and that you accepted its terms."
-        : "This repo is gated or private. Add a Hugging Face token in Settings to read it.",
-      response.status,
-    );
-  }
+  if (response.status === 401 || response.status === 403) throw new HubError(refusalMessage(response, opts.token), response.status);
   if (response.status === 404) throw new HubError("Not found on the Hugging Face Hub.", 404);
   if (response.status === 429) {
     const body = await response.json().catch(() => ({}));
