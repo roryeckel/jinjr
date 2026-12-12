@@ -2,7 +2,10 @@
 
 **The regexr of Jinja2 chat templates for LLMs.** Paste or import a chat template, give it a conversation, and see exactly which piece of template code wrote each character of the prompt.
 
-![jinjr: pointing at a line of the prompt highlights the template expression and loop iteration that wrote it](docs/screenshot.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+  <img alt="jinjr: pointing at a line of the prompt highlights the template expression and loop iteration that wrote it" src="docs/screenshot.png">
+</picture>
 
 A chat template is the small Jinja2 program in a model's `tokenizer_config.json` that turns messages, tools and options into the exact string the model reads. They are hard to learn and easy to get subtly wrong: whitespace control, a 5 KB template on one line, a doubled BOS token, a system prompt that silently disappears. jinjr renders templates the way `transformers` does and explains the result.
 
