@@ -39,6 +39,11 @@
   --turn-3: #eee0f8;
   --turn-4: #d8f1f0;
   --turn-5: #fbdfe6;
+
+  /* Logo: a coral speech bubble over teal and amber pillars, in both themes. */
+  --logo-0: #ff5a4e;
+  --logo-1: #14b8a6;
+  --logo-2: #f5a524;
   color-scheme: light;
 }
 

@@ -22,14 +22,32 @@ import { TracePanel } from "./side/TracePanel";
 import { Split } from "./Split";
 import { TemplateEditor } from "./TemplateEditor";
 
+// The wordmark's j, drawn twice: a top-left spur, the stem, and a squared-off hook.
+const wordmarkJ = "M2.2 11.5H5.8V19.4C5.8 21.1 4.7 21.9 3.2 21.9H0.6";
+
 function Logo() {
   return (
     <a href="./" className="flex items-center gap-2" aria-label="jinjr home">
-      <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
-        <rect width="32" height="32" rx="7" fill="var(--accent)" />
-        <path d="M5 9.5c4 1.6 18 1.6 22 0v3H5zM8 15h16v2.6H8zM10.5 12h2.8v14h-2.8zM18.7 12h2.8v14h-2.8z" fill="#fff" />
+      <svg viewBox="3 3 26 26" width="24" height="24" aria-hidden="true">
+        <rect x="4" y="5" width="24" height="8" rx="2.5" fill="var(--logo-0)" />
+        <path d="M13 12H19L16.9 15.6Q16 17 15.1 15.6Z" fill="var(--logo-0)" />
+        <rect x="6" y="15" width="7" height="12" rx="2.5" fill="var(--logo-1)" />
+        <rect x="19" y="15" width="7" height="12" rx="2.5" fill="var(--logo-2)" />
       </svg>
-      <span className="text-[16px] font-bold tracking-tight">jinjr</span>
+      {/* "jinjr" with its three dots drawn as highlights, then a text cursor. */}
+      <svg viewBox="-0.4 5.2 48.6 18.6" width="52" height="20" aria-hidden="true">
+        <g fill="none" stroke="var(--ink)" strokeWidth="3">
+          <path d={wordmarkJ} />
+          <path d="M9.6 11.5H12.75V18.5M9.3 18.5H16" />
+          <path d="M18.85 10V20M18.85 14.2C18.85 11.7 20.3 11.5 22 11.5C23.9 11.5 25.2 12.4 25.2 14.8V20" />
+          <path d={wordmarkJ} transform="translate(26.25)" />
+          <path d="M37.7 10V20M37.7 14.6C37.7 12 39.5 11.5 41.4 11.5C42.6 11.5 43.5 11.7 44.4 12.2" />
+        </g>
+        <rect x="2.1" y="5.6" width="5.3" height="3" rx="1" fill="var(--logo-0)" />
+        <rect x="9.275" y="5.6" width="5.3" height="3" rx="1" fill="var(--logo-1)" />
+        <rect x="28.35" y="5.6" width="5.3" height="3" rx="1" fill="var(--logo-2)" />
+        <rect x="46.4" y="5.6" width="1.4" height="16.6" fill="var(--ink)" />
+      </svg>
     </a>
   );
 }
