@@ -50,6 +50,7 @@ It is a static site. There is no server: templates render in your browser.
 
 - Drag the dividers between panes to resize them: one between the top and bottom rows, one in each row, and one beside the side panel. A double click puts a divider back, and the arrow keys move a focused one. The layout is kept in the browser.
 - On a phone or a narrow window the panes stack, each as tall as its content, up to most of the screen.
+- The GitHub mark in the header opens this repository.
 
 ## How the trace works
 
@@ -104,6 +105,7 @@ pnpm dev
 | `pnpm e2e` | Browser tests against the production build (Playwright) |
 | `pnpm corpus` | Download the model templates used by the corpus tests |
 | `pnpm parity` | Compare the Python engine with `transformers` installed in the `.venv` (`uv pip install --python .venv transformers`) |
+| `node scripts/social-preview.mjs` | Render `design/social-preview/social-preview.html` to the repository's social preview PNG (needs Playwright's Chromium from `pnpm e2e`) |
 | `node scripts/set-version.mjs` | Bump or check the version in `package.json` (used by the release workflows) |
 
 The first `dev` or `build` copies the Pyodide runtime into `public/pyodide`, so the built site is self-contained and needs no CDN.
@@ -118,6 +120,7 @@ src/ui/          React interface.
 src/lessons/     Guided lessons.
 tests/           Unit, fuzz, corpus and builder tests.
 e2e/             Playwright tests.
+design/          Logo sources and the social preview.
 ```
 
 ### Hosting

@@ -34,6 +34,13 @@ test("pointing at output highlights the template code that wrote it", async ({ p
   await expect(page.getByText(/iteration 2 of/)).toBeVisible();
 });
 
+test("the header links to the source code", async ({ page }) => {
+  const link = page.locator("header").getByRole("link", { name: "Source code on GitHub" });
+  await expect(link).toBeVisible();
+  await expect(link).toHaveAttribute("href", "https://github.com/roryeckel/jinjr");
+  await expect(link).toHaveAttribute("target", "_blank");
+});
+
 test("shows where a template fails", async ({ page }) => {
   await setTemplate(page, "{% for m in messages %}\n{{ m.role }\n{% endfor %}");
   await expect(page.getByRole("alert")).toContainText(/unexpected|expected/i, { timeout: 45_000 });

@@ -21,22 +21,21 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   active?: boolean;
 }
 
-export function Button({ variant = "default", size = "md", active, className, ...props }: ButtonProps) {
-  return (
-    <button
-      type="button"
-      {...props}
-      className={cx(
-        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-colors disabled:opacity-45",
-        size === "sm" ? "h-6 px-2 text-[11.5px]" : "h-7.5 px-2.5 text-[12.5px]",
-        variant === "primary" && "bg-accent text-accent-ink hover:brightness-110",
-        variant === "default" && "border border-line bg-panel text-ink hover:bg-sunken",
-        variant === "ghost" && "text-muted hover:bg-sunken hover:text-ink",
-        active && "!bg-accent-soft !text-accent",
-        className,
-      )}
-    />
+/** The classes of a Button, for a link that should look like one. */
+export function buttonClass({ variant = "default", size = "md", active, className }: Pick<ButtonProps, "variant" | "size" | "active" | "className">): string {
+  return cx(
+    "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-colors disabled:opacity-45",
+    size === "sm" ? "h-6 px-2 text-[11.5px]" : "h-7.5 px-2.5 text-[12.5px]",
+    variant === "primary" && "bg-accent text-accent-ink hover:brightness-110",
+    variant === "default" && "border border-line bg-panel text-ink hover:bg-sunken",
+    variant === "ghost" && "text-muted hover:bg-sunken hover:text-ink",
+    active && "!bg-accent-soft !text-accent",
+    className,
   );
+}
+
+export function Button({ variant = "default", size = "md", active, className, ...props }: ButtonProps) {
+  return <button type="button" {...props} className={buttonClass({ variant, size, active, className })} />;
 }
 
 export function IconButton({ label, className, ...props }: ButtonProps & { label: string }) {
