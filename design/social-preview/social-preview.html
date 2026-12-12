@@ -1,0 +1,121 @@
+<!doctype html>
+<!--
+  The repository's social preview (GitHub: Settings → General → Social preview).
+  Render it to social-preview.png with `node scripts/social-preview.mjs`.
+  1280 × 640, the size GitHub recommends. Colours are the app's dark theme (src/index.css).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  :root {
+    --bg: #161412; --panel: #1e1b18; --sunken: #191715; --line: #35302a;
+    --ink: #ece6dc; --muted: #a39a8d; --faint: #6d655b;
+    --accent: #f0675a; --info: #7db5ea; --info-soft: #1a2c3e;
+    --hl: #6b5514; --hl-strong: #e7a84a;
+    --token: #33294d; --token-ink: #c8b6f5;
+    --syn-delim: #7a7166; --syn-stmt: #f0675a; --syn-kw: #d58bc8; --syn-attr: #7db5ea; --syn-str: #9fd17f;
+    --turn-0: #1d3147; --turn-1: #1e3823; --turn-2: #40330f;
+    --sans: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", sans-serif;
+    --mono: "Cascadia Mono", "JetBrains Mono", "SF Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    position: relative;
+    background:
+      radial-gradient(900px 420px at 88% -10%, rgba(240, 103, 90, 0.13), transparent 70%),
+      radial-gradient(700px 380px at -5% 110%, rgba(20, 184, 166, 0.10), transparent 70%),
+      var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+    font-variant-ligatures: none;
+  }
+  .top { position: absolute; left: 72px; right: 72px; top: 60px; }
+  .lockup { height: 64px; display: block; }
+  h1 { margin-top: 30px; font-size: 42px; text-wrap: balance; line-height: 1.12; font-weight: 700; letter-spacing: -0.02em; }
+  h1 em { font-style: normal; color: var(--hl-strong); }
+  .sub { margin-top: 14px; font-size: 22px; color: var(--muted); }
+
+  .cards { position: absolute; left: 72px; right: 72px; top: 318px; bottom: 56px; display: flex; gap: 48px; }
+  .card { flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35); }
+  .card header { display: flex; align-items: baseline; gap: 10px; padding: 12px 18px; border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: var(--muted); }
+  .card header span { font-weight: 400; letter-spacing: 0; color: var(--faint); }
+  .code { flex: 1; padding: 12px 18px; font-family: var(--mono); font-size: 15.5px; line-height: 25px; white-space: pre; }
+  .ln { display: inline-block; width: 22px; color: var(--faint); }
+
+  .d { color: var(--syn-delim); }
+  .s { color: var(--syn-stmt); font-weight: 600; }
+  .k { color: var(--syn-kw); }
+  .a { color: var(--syn-attr); }
+  .q { color: var(--syn-str); }
+  .runs { margin-left: 6px; padding: 0 5px; border-radius: 4px; background: var(--info-soft); color: var(--info); font-size: 12.5px; }
+  .pick { outline: 2px solid var(--hl-strong); outline-offset: 1px; border-radius: 3px; background: var(--hl); }
+
+  .t0 { background: var(--turn-0); }
+  .t1 { background: var(--turn-1); }
+  .t2 { background: var(--turn-2); }
+  .tok { background: var(--token); color: var(--token-ink); border-radius: 3px; }
+  .nl { color: var(--faint); }
+
+  .status { display: flex; align-items: center; gap: 10px; white-space: nowrap; padding: 9px 18px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--muted); }
+  .status code { font-family: var(--mono); font-size: 13px; color: var(--ink); }
+  .badge { padding: 1px 7px; border-radius: 5px; background: var(--info-soft); color: var(--info); }
+
+  svg.link { position: absolute; inset: 0; width: 1280px; height: 640px; pointer-events: none; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <img class="lockup" src="../logo/final/lockup-on-dark.svg" alt="jinjr" />
+    <h1>See which template code wrote <em>every character</em> of the prompt.</h1>
+    <p class="sub">Render, trace, lint and learn the Jinja2 chat templates of LLMs, right in your browser.</p>
+  </div>
+
+  <div class="cards">
+    <section class="card">
+      <header>TEMPLATE</header>
+<div class="code"><span class="ln">1</span><span class="d">{%-</span> <span class="s">for</span> message <span class="k">in</span> messages <span class="d">%}</span><span class="runs">×3</span>
+<span class="ln">2</span>  <span class="d">{{-</span> <span class="q">'&lt;|im_start|&gt;'</span> + message.<span class="a">role</span> + <span class="q">'\n'</span> <span class="d">}}</span>
+<span class="ln">3</span>  <span class="pick" id="from"><span class="d">{{-</span> message.<span class="a">content</span> <span class="d">}}</span></span>
+<span class="ln">4</span>  <span class="d">{{-</span> <span class="q">'&lt;|im_end|&gt;\n'</span> <span class="d">}}</span>
+<span class="ln">5</span><span class="d">{%-</span> <span class="s">endfor</span> <span class="d">%}</span>
+<span class="ln">6</span><span class="d">{%-</span> <span class="s">if</span> add_generation_prompt <span class="d">%}</span>
+<span class="ln">7</span>  <span class="d">{{-</span> <span class="q">'&lt;|im_start|&gt;assistant\n'</span> <span class="d">}}</span>
+<span class="ln">8</span><span class="d">{%-</span> <span class="s">endif</span> <span class="d">%}</span></div>
+    </section>
+
+    <section class="card">
+      <header>OUTPUT <span>Python Jinja2 · @huggingface/jinja</span></header>
+<div class="code"><span class="t0"><span class="tok">&lt;|im_start|&gt;</span>system<span class="nl">↵</span></span>
+<span class="t0">You are a helpful assistant.<span class="tok">&lt;|im_end|&gt;</span><span class="nl">↵</span></span>
+<span class="t1"><span class="tok">&lt;|im_start|&gt;</span>user<span class="nl">↵</span></span>
+<span class="t1"><span class="pick" id="to">Why is the sky blue?</span><span class="tok">&lt;|im_end|&gt;</span><span class="nl">↵</span></span>
+<span class="t2"><span class="tok">&lt;|im_start|&gt;</span>assistant<span class="nl">↵</span></span></div>
+      <div class="status"><span class="badge">value</span><code>{{- message.content }}</code> <span>iteration 2 of <code>for message in messages</code></span></div>
+    </section>
+  </div>
+
+  <svg class="link" aria-hidden="true">
+    <path id="curve" fill="none" stroke="#e7a84a" stroke-width="2.5" stroke-dasharray="6 6" stroke-linecap="round" />
+    <circle id="dot-a" r="5" fill="#e7a84a" />
+    <circle id="dot-b" r="5" fill="#e7a84a" />
+  </svg>
+
+  <script>
+    // Join the picked template expression to the text it wrote.
+    const a = document.getElementById("from").getBoundingClientRect();
+    const b = document.getElementById("to").getBoundingClientRect();
+    const x1 = a.right + 6, y1 = a.top + a.height / 2;
+    const x2 = b.left - 6, y2 = b.top + b.height / 2;
+    const bend = (x2 - x1) * 0.45;
+    document.getElementById("curve").setAttribute("d", `M${x1} ${y1} C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`);
+    for (const [id, x, y] of [["dot-a", x1, y1], ["dot-b", x2, y2]]) {
+      document.getElementById(id).setAttribute("cx", x);
+      document.getElementById(id).setAttribute("cy", y);
+    }
+    document.body.dataset.ready = "1";
+  </script>
+</body>
+</html>

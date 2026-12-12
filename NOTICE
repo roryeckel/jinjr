@@ -12,6 +12,10 @@ Copyright The HuggingFace Team, licensed under the Apache License 2.0
 the browser; the behaviour is kept identical on purpose and is checked
 against the library by `pnpm parity`.
 
+The GitHub mark in the header (src/ui/App.tsx) is the mark-github icon of
+Octicons (https://github.com/primer/octicons), Copyright GitHub Inc.,
+licensed under the MIT License. It is used only to link to the source code.
+
 The app ships Pyodide (MPL-2.0) and Jinja2 and MarkupSafe (BSD-3-Clause)
 unmodified, downloaded at build time by scripts/vendor-pyodide.mjs.
 
