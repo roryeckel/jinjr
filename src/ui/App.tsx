@@ -1,4 +1,4 @@
-import { BookOpen, ChevronDown, FolderOpen, GraduationCap, Link2, Save, Settings as SettingsIcon, Upload, Wand2 } from "lucide-react";
+import { BookOpen, ChevronDown, FolderOpen, GraduationCap, Link2, Save, Settings as SettingsIcon, Upload, Wand2, X } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { encodeShare } from "../core/share";
 import { toSaved, toShared } from "../core/workspace";
@@ -242,7 +242,14 @@ export function App() {
           min={[240, 568]}
           first={
             leftTab && (
-              <Pane title={LEFT_TITLES[leftTab]}>
+              <Pane
+                title={LEFT_TITLES[leftTab]}
+                actions={
+                  <IconButton label={`Close ${LEFT_TITLES[leftTab]}`} onClick={() => useStore.setState({ leftTab: null })}>
+                    <X size={14} />
+                  </IconButton>
+                }
+              >
                 {leftTab === "library" && <LibraryPanel />}
                 {leftTab === "learn" && <LearnPanel />}
                 {leftTab === "reference" && <ReferencePanel />}
