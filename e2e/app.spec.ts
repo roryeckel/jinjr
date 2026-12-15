@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { encodeShare } from "../src/core/share";
 
 const output = (page: Page) => page.getByTestId("output");
@@ -722,4 +722,135 @@ test("the builder writes a template that renders", async ({ page }) => {
   await page.getByRole("button", { name: "Header tokens" }).click();
   await page.getByRole("button", { name: "Use this template" }).click();
   await expect(output(page)).toContainText("<|start_header_id|>user<|end_header_id|>");
+});
+
+const messageTexts = (inputs: Locator) => inputs.locator('textarea[aria-label^="Content of message"]').evaluateAll((all) => all.map((el) => (el as HTMLTextAreaElement).value.slice(0, 8)));
+
+/** Presses a message's grip and moves to the top or bottom edge of another card; the caller lets go. */
+async function dragMessage(page: Page, inputs: Locator, from: number, over: number, edge: "above" | "below") {
+  const grip = (await inputs.getByRole("button", { name: "Drag to reorder" }).nth(from).boundingBox())!;
+  const card = (await inputs.locator("[data-message-card]").nth(over).boundingBox())!;
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x, edge === "below" ? card.y + card.height - 2 : card.y + 2, { steps: 4 });
+}
+
+test("messages are reordered by dragging, down, up and into the middle", async ({ page }) => {
+  await setTemplate(page, LOOP);
+  const inputs = pane(page, "Inputs");
+  await expect(inputs.getByLabel("Content of message 3")).toBeVisible();
+  const start = ["You are ", "Why is t", "Sunlight", "And at s"];
+  expect(await messageTexts(inputs)).toEqual(start);
+
+  // The first card past the third lands in the middle of the list.
+  await dragMessage(page, inputs, 0, 2, "below");
+  await expect(inputs.getByTestId("drop-line")).toHaveCount(1);
+  await page.mouse.up();
+  await expect(inputs.getByTestId("drop-line")).toHaveCount(0);
+  expect(await messageTexts(inputs)).toEqual(["Why is t", "Sunlight", "You are ", "And at s"]);
+  await expect(output(page)).toContainText("<user>Why is the sky blue?<assistant>Sunlight scatters off air molecules, and blue light scatters the most.<system>You are a helpful assistant.<user>And at sunset?");
+
+  // The last card above the second goes up.
+  await dragMessage(page, inputs, 3, 1, "above");
+  await page.mouse.up();
+  expect(await messageTexts(inputs)).toEqual(["Why is t", "And at s", "Sunlight", "You are "]);
+});
+
+test("a drop where the card already is, or after Escape, changes nothing", async ({ page }) => {
+  const inputs = pane(page, "Inputs");
+  await expect(inputs.getByLabel("Content of message 3")).toBeVisible();
+  const start = await messageTexts(inputs);
+
+  // Both gaps beside the card leave it in place, and show no line.
+  // The card being dragged is dimmed, which shows that the gesture did start.
+  const dragged = inputs.locator("[data-message-card]").nth(1);
+  await dragMessage(page, inputs, 1, 1, "above");
+  await expect(dragged).toHaveClass(/opacity-50/);
+  await expect(inputs.getByTestId("drop-line")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(dragged).not.toHaveClass(/opacity-50/);
+  expect(await messageTexts(inputs)).toEqual(start);
+  await dragMessage(page, inputs, 1, 1, "below");
+  await expect(dragged).toHaveClass(/opacity-50/);
+  await expect(inputs.getByTestId("drop-line")).toHaveCount(0);
+  await page.mouse.up();
+  expect(await messageTexts(inputs)).toEqual(start);
+
+  await dragMessage(page, inputs, 0, 3, "below");
+  await expect(inputs.getByTestId("drop-line")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(inputs.getByTestId("drop-line")).toHaveCount(0);
+  await page.mouse.up();
+  expect(await messageTexts(inputs)).toEqual(start);
+});
+
+test("a grip held near the edge of a short pane scrolls only once it is dragged", async ({ page }) => {
+  await dragBar(page, "Resize the top and bottom rows", 0, 2000);
+  const inputs = pane(page, "Inputs");
+  const scroller = inputs.getByTestId("inputs");
+  const start = await messageTexts(inputs);
+  // Scroll until the second grip sits just above the bottom edge of the pane.
+  await scroller.evaluate((el) => {
+    const grip = el.querySelectorAll('[aria-label="Drag to reorder"]')[1].getBoundingClientRect();
+    el.scrollTop += grip.bottom - (el.getBoundingClientRect().bottom - 10);
+  });
+  const grip = (await inputs.getByRole("button", { name: "Drag to reorder" }).nth(1).boundingBox())!;
+  const edge = (await scroller.boundingBox())!;
+  expect(edge.y + edge.height - (grip.y + grip.height)).toBeLessThan(28);
+  const resting = await scroller.evaluate((el) => el.scrollTop);
+
+  // Pressing and holding without moving neither scrolls nor moves the message.
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(400);
+  expect(await scroller.evaluate((el) => el.scrollTop)).toBe(resting);
+  await page.mouse.up();
+  expect(await messageTexts(inputs)).toEqual(start);
+
+  // Moved a little, the same hold scrolls on, and Escape puts everything back.
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2 + 6, { steps: 3 });
+  await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(resting);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  expect(await messageTexts(inputs)).toEqual(start);
+});
+
+test("an unfinished edit and an open row stay with their message when it moves", async ({ page }) => {
+  const inputs = pane(page, "Inputs");
+  await expect(inputs.getByLabel("Content of message 3")).toBeVisible();
+  // Message 0 gets content as parts, and a JSON edit that does not parse yet.
+  await inputs.getByRole("button", { name: "Add fields" }).first().click();
+  await inputs.getByRole("button", { name: "Content as parts" }).click();
+  await inputs.getByLabel("Content parts of message 0").fill("[{");
+
+  await dragMessage(page, inputs, 0, 2, "below");
+  await page.mouse.up();
+  await expect(inputs.getByLabel("Content parts of message 2")).toHaveValue("[{");
+  await expect(inputs.getByLabel("Content of message 0")).toHaveValue("Why is the sky blue?");
+  // The row that was opened moved with it.
+  await expect(inputs.getByRole("button", { name: "Hide the fields to add" })).toHaveCount(1);
+  await expect(inputs.locator("[data-message-card]").nth(2).getByRole("button", { name: "Hide the fields to add" })).toBeVisible();
+});
+
+test("a field that is set on a message is shown without opening anything", async ({ page }) => {
+  const inputs = pane(page, "Inputs");
+  await inputs.getByRole("button", { name: /^Examples/ }).click();
+  await page.getByText("Reasoning in history").click();
+  await expect(inputs.getByRole("textbox", { name: "reasoning_content" })).toBeVisible();
+});
+
+test("loading an example again drops an unfinished edit left in its content", async ({ page }) => {
+  const inputs = pane(page, "Inputs");
+  const load = async () => {
+    await inputs.getByRole("button", { name: /^Examples/ }).click();
+    await page.getByText("Content as parts").click();
+  };
+  await load();
+  const parts = inputs.locator('textarea[aria-label^="Content parts of message"]').first();
+  await expect(parts).toHaveValue(/"type": "image"/);
+  await parts.fill("[{");
+  await load();
+  await expect(parts).toHaveValue(/"type": "image"/);
 });
