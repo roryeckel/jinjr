@@ -1,7 +1,21 @@
+import { readFileSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import { judge, SAMPLE_DOCUMENT, SAMPLE_TOOL_CALL, SCENARIOS, WEATHER_TOOL } from "../src/core/analyze/scenarios";
-import { inputsForTemplate, isExampleInputs, nextToolMessage, noneInputs, parseInputsChange, sampleFor, scenarioPatch, type InputsChange } from "../src/core/examples";
+import {
+  fixedByParsingArguments,
+  inputsForTemplate,
+  isExampleInputs,
+  nextToolMessage,
+  noneInputs,
+  parseArguments,
+  parseInputsChange,
+  sampleFor,
+  scenarioPatch,
+  STRING_ARGUMENTS_HINT,
+  type InputsChange,
+} from "../src/core/examples";
 import { defaultWorkspace, workspaceFromBundle, type Message, type Workspace } from "../src/core/workspace";
+import { TRANSFORMERS_PARITY_VERSION, type RenderContext } from "../src/engines/types";
 import { modelBundle } from "./helpers/bundle";
 import { createPythonEngine, hfEngine } from "./helpers/engines";
 
@@ -346,5 +360,87 @@ describe("a render that failed on an input passed as None", () => {
     expect(noneInputs(jinja2, template, { ...none, tools: [] })).toEqual([]);
     expect(noneInputs({ error: "Conversation roles must alternate" }, template, none)).toEqual([]);
     expect(noneInputs(jinja2, "{% for t in xml_tools %}{% endfor %}", none)).toEqual([]);
+  });
+});
+
+describe("a render that failed on tool-call arguments passed as a JSON string", () => {
+  const call = (args: unknown) => ({ id: "c1", type: "function", function: { name: "get_weather", arguments: args } });
+  const withArgs = (args: unknown): Message[] => [
+    { role: "user", content: "Weather in Lisboa?" },
+    { role: "assistant", content: "", tool_calls: [call(args)] },
+    { role: "tool", tool_call_id: "c1", content: "22 °C" },
+  ];
+  const STRING = withArgs('{"city": "Lisboa"}');
+  const ITERATES =
+    "{%- for m in messages %}{%- for c in m.tool_calls or [] %}\n{%- for k, v in c.function.arguments | items %}{{ k }}={{ v }}{%- endfor %}{%- endfor %}{%- endfor %}";
+  const render = (template: string) => (context: RenderContext) => python.render(template, context);
+
+  it("parses JSON-string arguments of assistant tool calls, nested or flat, and nothing else", () => {
+    const parsed = parseArguments(STRING)!;
+    expect(parsed[1].tool_calls).toEqual([call({ city: "Lisboa" })]);
+    // Messages it does not change are the same objects.
+    expect(parsed[0]).toBe(STRING[0]);
+    expect(parsed[2]).toBe(STRING[2]);
+    expect(STRING[1].tool_calls).toEqual([call('{"city": "Lisboa"}')]);
+    const flat: Message[] = [{ role: "assistant", tool_calls: [{ name: "f", arguments: '{"a": 1}' }] }];
+    expect(parseArguments(flat)![0].tool_calls).toEqual([{ name: "f", arguments: { a: 1 } }]);
+
+    expect(parseArguments(withArgs({ city: "Lisboa" }))).toBeNull();
+    expect(parseArguments(withArgs("not json"))).toBeNull();
+    expect(parseArguments(withArgs("[1, 2]"))).toBeNull();
+    expect(parseArguments(withArgs('"Lisboa"'))).toBeNull();
+    expect(parseArguments([{ role: "user", tool_calls: [call('{"a": 1}')] }])).toBeNull();
+    expect(parseArguments(defaultWorkspace().messages)).toBeNull();
+  });
+
+  it("leaves arguments whose numbers would reach Python as other values", () => {
+    // Rounded beyond 2^53, null when out of range, or an integer where Python reads a float.
+    for (const changed of ['{"id": 9007199254740993}', '{"n": [-9007199254740993]}', '{"n": 1e400}', '{"n": 1.0}', '{"n": -0.0}', '{"n": 2e3}']) {
+      expect(parseArguments(withArgs(changed)), changed).toBeNull();
+    }
+    // Numbers that arrive as they were sent, and number-like text inside strings.
+    const kept = '{"ids": [1, -2], "f": 1.5, "big": {"n": 1e300, "m": 1e21}, "tiny": 0.12345678901234567890, "s": "9007199254740993 1.0 \\" 1e400"}';
+    expect(parseArguments(withArgs(kept))![1].tool_calls).toEqual([call(JSON.parse(kept))]);
+  });
+
+  it("explains nothing when the engine cannot take the parsed arguments", async () => {
+    const throws = async () => {
+      throw new RangeError("Maximum call stack size exceeded");
+    };
+    expect(await fixedByParsingArguments(throws, { messages: STRING })).toBe(false);
+  });
+
+  it("keeps entries that are not messages, and renders with them as they are", async () => {
+    const odd = [null, ...STRING] as unknown as Message[];
+    const parsed = parseArguments(odd)!;
+    expect(parsed[0]).toBeNull();
+    expect(parsed[2].tool_calls).toEqual([call({ city: "Lisboa" })]);
+    // The retry differs from the failed render only in the arguments, so the entry is still there.
+    const contexts: RenderContext[] = [];
+    await fixedByParsingArguments(async (context) => (contexts.push(context), { ok: true, output: "" }), { messages: odd });
+    expect(contexts[0].messages).toEqual(parsed);
+  });
+
+  it("is explained when the template iterates them and the render works with them parsed", async () => {
+    const failed = await python.render(ITERATES, { messages: STRING });
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) expect(failed.error).toMatch(/mapping/);
+    expect(await fixedByParsingArguments(render(ITERATES), { messages: STRING })).toBe(true);
+    const fixed = await python.render(ITERATES, { messages: parseArguments(STRING) });
+    expect(fixed).toEqual({ ok: true, output: "city=Lisboa" });
+  });
+
+  it("is not explained when the arguments are a dict or the failure has another cause", async () => {
+    expect(await fixedByParsingArguments(render(ITERATES), { messages: withArgs({ city: "Lisboa" }) })).toBe(false);
+    // Fails whatever the arguments are.
+    const refuses = `{{ raise_exception('Conversation roles must alternate') }}${ITERATES}`;
+    expect(await fixedByParsingArguments(render(refuses), { messages: STRING })).toBe(false);
+    expect(await fixedByParsingArguments(render(ITERATES), { messages: withArgs("not json") })).toBe(false);
+  });
+
+  it("names the transformers version it was checked against, the one transformers_env.py names", () => {
+    expect(STRING_ARGUMENTS_HINT).toContain(`transformers ${TRANSFORMERS_PARITY_VERSION}`);
+    const env = readFileSync(new URL("../src/engines/transformers_env.py", import.meta.url), "utf8");
+    expect(env).toMatch(new RegExp(`Last checked against transformers ${TRANSFORMERS_PARITY_VERSION.replaceAll(".", "\\.")}\\b`));
   });
 });

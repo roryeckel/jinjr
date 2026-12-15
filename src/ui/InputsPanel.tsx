@@ -87,6 +87,12 @@ function sameCard(from: Message, to: Message) {
     if (id !== undefined) messageIds.set(to, id);
   }
 }
+/** After a change that replaced messages where they stand, such as parsing their tool-call arguments: each card stays with its message. */
+export function keepCards(before: Message[], after: Message[]) {
+  after.forEach((message, index) => {
+    if (index < before.length && message !== before[index]) sameCard(before[index], message);
+  });
+}
 
 function MessageCard({ message, index, count, grip }: { message: Message; index: number; count: number; grip: ReactNode }) {
   const patchWs = useStore((s) => s.patchWs);

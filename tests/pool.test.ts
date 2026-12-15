@@ -53,6 +53,20 @@ describe("worker engine", () => {
     await expect(engine.render("hello", {})).resolves.toEqual({ ok: true, output: "hello" });
   });
 
+  it("fails a request that cannot be sent to the worker, without holding up the next one", async () => {
+    const engine = newEngine();
+    await engine.render("warm up", {});
+    const spy = vi.spyOn(FakeWorker.prototype, "postMessage").mockImplementationOnce(() => {
+      throw new DOMException("could not be cloned", "DataCloneError");
+    });
+    await expect(engine.render("deep", {})).resolves.toMatchObject({ ok: false, kind: "EngineError", error: expect.stringContaining("could not be cloned") });
+    spy.mockRestore();
+    await expect(engine.render("next", {})).resolves.toEqual({ ok: true, output: "next" });
+    // Nothing was left for the watchdog to blame: no restart.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(FakeWorker.started).toBe(1);
+  });
+
   it("stops a render that takes too long and does not send it again", async () => {
     const engine = newEngine();
     const first = engine.render("LOOP", { messages: [] });

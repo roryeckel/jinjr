@@ -43,6 +43,11 @@ interface State extends Settings {
   /** The same render with add_generation_prompt flipped, for the lints. */
   flipped: RenderResult | null;
   prefix: PrefixReport | null;
+  /**
+   * The workspace whose Python render failed and succeeds with tool-call arguments
+   * parsed from JSON strings. The hint holds only while it is still the current one.
+   */
+  stringArguments: Workspace | null;
   engineStatus: Record<EngineId, EngineStatus>;
 
   /** Template range picked in the Lints or Explain tab. */
@@ -158,6 +163,7 @@ export const useStore = create<State>((set, get) => {
     variablesExact: false,
     flipped: null,
     prefix: null,
+    stringArguments: null,
     engineStatus: { jinja2: { state: "loading" }, hf: { state: "loading" } },
     lintRange: null,
     tokenCount: null,
@@ -199,6 +205,7 @@ export const useStore = create<State>((set, get) => {
         step: null,
         flipped: null,
         prefix: null,
+        stringArguments: null,
         lintRange: null,
         tokenCount: null,
         ...(options?.lesson ? {} : { lessonId: null, lessonBackup: null, savedId: options?.savedId ?? null }),

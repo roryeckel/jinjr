@@ -107,7 +107,17 @@ export class WorkerEngine implements Engine {
   private send(id: number, entry: Pending) {
     const idle = this.pending.size === 0;
     this.pending.set(id, entry);
-    this.worker.postMessage(entry.request);
+    try {
+      this.worker.postMessage(entry.request);
+    } catch (err) {
+      // A request that cannot be copied to the worker (nested too deeply, say) gets no answer:
+      // left pending, it would hold the queue until the watchdog blamed and restarted the worker.
+      this.pending.delete(id);
+      const error = `Could not send this to the engine: ${err instanceof Error ? err.message : String(err)}`;
+      if (entry.kind === "render") entry.resolve({ ok: false, error, kind: "EngineError" });
+      else entry.resolve(null);
+      return;
+    }
     // Time spent queued behind other requests does not count against this one.
     if (idle) this.watch();
   }

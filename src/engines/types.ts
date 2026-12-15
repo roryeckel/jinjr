@@ -27,6 +27,12 @@ export interface Engine {
   render(template: string, context: RenderContext): Promise<RenderResult>;
 }
 
+/**
+ * The transformers version `transformers_env.py` was last checked against with
+ * `pnpm parity`. Kept equal to the version named in that file's comment (a test checks).
+ */
+export const TRANSFORMERS_PARITY_VERSION = "5.27.0";
+
 export const ENGINE_LABELS: Record<EngineId, string> = {
   jinja2: "Python Jinja2",
   hf: "@huggingface/jinja",

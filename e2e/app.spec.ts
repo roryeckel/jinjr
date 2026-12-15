@@ -211,6 +211,36 @@ test("a model's named templates keep their edits, survive a reload, and explain 
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+test("tool-call arguments sent as a JSON string are explained and can be parsed", async ({ page }) => {
+  const template =
+    "{%- for m in messages %}{%- for c in m.tool_calls or [] %}{%- for k, v in c.function.arguments | items %}{{ k }}={{ v }}{%- endfor %}{%- endfor %}{%- endfor %}";
+  const call = { id: "c1", type: "function", function: { name: "get_weather", arguments: '{"city": "Lisboa"}' } };
+  const messages = [
+    { role: "user", content: "Weather in Lisboa?" },
+    { role: "assistant", content: "", tool_calls: [call] },
+  ];
+  await page.goto("./" + encodeShare({ name: "OpenAI arguments", template, messages, tools: null, documents: null, vars: {} }));
+  await page.reload();
+  await pythonReady(page);
+  const help = page.getByRole("alert").getByTestId("string-arguments-help");
+  await expect(help).toContainText("is a JSON string, as OpenAI clients send it");
+  await expect(help).toContainText(/checked against transformers \d/);
+  // The cause is known from the Python render, so the JavaScript engine's error does not claim it.
+  await page.getByRole("button", { name: "JS", exact: true }).click();
+  await expect(page.getByTestId("string-arguments-help")).toHaveCount(0);
+  await page.getByRole("button", { name: "Auto", exact: true }).click();
+  // A row opened on the assistant's card stays open: the fix keeps the card with its message.
+  const assistant = pane(page, "Inputs").locator("[data-message-card]").nth(1);
+  await assistant.getByRole("button", { name: "Add fields" }).click();
+  await expect(assistant.getByRole("button", { name: "Hide the fields to add" })).toBeVisible();
+  await help.getByRole("button", { name: "Parse arguments as JSON" }).click();
+  await expect(output(page)).toHaveText("city=Lisboa");
+  await expect(assistant.getByRole("button", { name: "Hide the fields to add" })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("tab", { name: "JSON" }).click();
+  await expect(page.getByLabel("Template inputs as JSON")).toHaveValue(/"arguments": \{\s*"city": "Lisboa"/);
+});
+
 test("an edited template can be compared with itself before the edits", async ({ page }) => {
   await mockModel(page, "acme/one-chat", LOOP);
   await importModel(page, "acme/one-chat");

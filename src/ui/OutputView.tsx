@@ -5,13 +5,14 @@
 import { Copy } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { unseenCaptures } from "../core/coverage";
-import { noneInputs, SAMPLE_INPUTS } from "../core/examples";
+import { noneInputs, parseArguments, SAMPLE_INPUTS, STRING_ARGUMENTS_HINT } from "../core/examples";
 import type { Span } from "../core/decode";
 import type { StmtSeg } from "../core/lexer";
 import { findTokens, type TokenMatch } from "../core/tokens";
 import type { Trace } from "../core/trace";
 import { ENGINE_LABELS, ENGINE_NOTES, type EngineId } from "../engines/types";
 import { useActiveResult, useStore, type EnginePref } from "../state/store";
+import { keepCards } from "./InputsPanel";
 import { Badge, Button, copyText, cx, IconButton, Pane, revealIn, Toggle } from "./kit";
 
 interface Piece {
@@ -238,6 +239,47 @@ function NoneInputHelp({ failure }: { failure: { error: string; line?: number } 
   );
 }
 
+/** Text with the parts in backticks set as code. */
+const withCode = (text: string) =>
+  text.split("`").map((part, i) =>
+    i % 2 ? (
+      <code key={i} className="font-mono">
+        {part}
+      </code>
+    ) : (
+      part
+    ),
+  );
+
+/**
+ * Why a render failed on tool-call arguments passed as JSON strings, and a way out.
+ * Only the Python engine's failure is known to have this cause, and only for the
+ * workspace it was rendered from.
+ */
+function StringArgumentsHelp({ engine }: { engine: EngineId }) {
+  const shown = useStore((s) => engine === "jinja2" && s.stringArguments === s.ws);
+  const messages = useStore((s) => s.ws.messages);
+  const parsed = useMemo(() => (shown ? parseArguments(messages) : null), [shown, messages]);
+  if (!parsed) return null;
+  return (
+    <div className="mt-2 text-[12px] text-muted" data-testid="string-arguments-help">
+      <p>{withCode(STRING_ARGUMENTS_HINT)}</p>
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        <Button
+          size="sm"
+          onClick={() => {
+            keepCards(messages, parsed);
+            useStore.getState().patchWs({ messages: parsed });
+            useStore.getState().notify("Parsed the tool-call arguments as JSON");
+          }}
+        >
+          Parse arguments as JSON
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /** One line saying where the output under the pointer came from. */
 function Provenance({ trace }: { trace: Trace | null }) {
   const focus = useStore((s) => s.hover ?? s.pinned);
@@ -381,6 +423,7 @@ export function OutputView() {
                 </p>
               )}
               <NoneInputHelp failure={result} />
+              <StringArgumentsHelp engine={engine} />
             </div>
           )}
         </div>
