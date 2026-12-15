@@ -371,6 +371,49 @@ test("real-model templates sit in family folders that open and close", async ({ 
   await expect(page.getByRole("button", { name: /^Nemotron 3 Ultra/ })).toHaveCount(0);
 });
 
+test("the library search filters every section and opens matching folders", async ({ page }) => {
+  await page.getByLabel("Template name").fill("Café notes");
+  await page.locator("header").getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toContainText("Saved “Café notes”");
+
+  await page.locator("header").getByRole("button", { name: "Library", exact: true }).click();
+  const search = page.getByRole("searchbox", { name: "Search the library" });
+  const folder = page.getByRole("button", { name: /^NVIDIA Nemotron/ });
+  const qwen = page.getByRole("button", { name: /^Qwen/ }).first();
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+  // A folder opened by hand before searching.
+  await qwen.click();
+  await expect(qwen).toHaveAttribute("aria-expanded", "true");
+
+  await search.fill("café");
+  await expect(page.getByRole("heading", { name: "Saved in this browser" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Café notes/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "From real models" })).toHaveCount(0);
+
+  // Words match anywhere in a model's family, title, repo or note.
+  await search.fill("nemotron 550b");
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("button", { name: /^Nemotron 3 Ultra/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Nemotron 3 Nano/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Qwen/ })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Starter formats" })).toHaveCount(0);
+
+  await search.fill("header tokens");
+  await expect(page.getByRole("button", { name: /^Header tokens/ })).toBeVisible();
+
+  await search.fill("no such template anywhere");
+  await expect(page.getByText("Nothing matches “no such template anywhere”.")).toBeVisible();
+
+  // Escape clears the search and keeps focus in the box; the folder the search opened folds back,
+  // and the one opened by hand is still open.
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+  await expect(qwen).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("heading", { name: "Starter formats" })).toBeVisible();
+});
+
 test("a template that does not parse lists its own variables, not the last valid ones", async ({ page }) => {
   await setTemplate(page, "{{ first_name }}");
   await pythonReady(page);

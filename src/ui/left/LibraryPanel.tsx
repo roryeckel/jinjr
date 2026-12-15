@@ -1,13 +1,14 @@
 /** Starting points: your saved templates, starter formats, and well-known models. */
 import { ChevronDown, ChevronRight, Trash2 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { BUILDER_PRESETS, buildTemplate, FAMILIES } from "../../core/builder";
 import { HubError, importFromHub } from "../../core/hub";
 import { deleteSaved, listSaved, saveTemplate, type SavedTemplate } from "../../core/library";
+import { matchesTerms, searchTerms } from "../../core/search";
 import { fromShared, toSaved } from "../../core/workspace";
 import { GALLERY, type GalleryFamily } from "../../gallery/models";
 import { useStore } from "../../state/store";
-import { Button, IconButton } from "../kit";
+import { Button, IconButton, inputClass } from "../kit";
 
 function Heading({ children }: { children: React.ReactNode }) {
   return <h3 className="mt-4 mb-1.5 px-1 text-[11px] font-semibold tracking-wider text-muted uppercase first:mt-0">{children}</h3>;
@@ -18,12 +19,18 @@ const rowClass = "block w-full rounded-md px-2 py-1.5 text-left hover:bg-sunken 
 /** Model families the user has opened; kept for the session so closing the panel does not fold them again. */
 const openFamilies = new Set<string>();
 
-function FamilyFolder({ family, children }: { family: GalleryFamily; children: React.ReactNode }) {
-  const [open, setOpen] = useState(() => openFamilies.has(family.id));
+/**
+ * A family's folder. While searching it starts open and showing only the
+ * matches (`count` of them); opening or closing it then is not remembered.
+ */
+function FamilyFolder({ family, count, searching, children }: { family: GalleryFamily; count: number; searching: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(() => searching || openFamilies.has(family.id));
   const listId = useId();
   const toggle = () => {
-    if (open) openFamilies.delete(family.id);
-    else openFamilies.add(family.id);
+    if (!searching) {
+      if (open) openFamilies.delete(family.id);
+      else openFamilies.add(family.id);
+    }
     setOpen(!open);
   };
   return (
@@ -37,7 +44,7 @@ function FamilyFolder({ family, children }: { family: GalleryFamily; children: R
       >
         {open ? <ChevronDown size={13} className="text-muted" /> : <ChevronRight size={13} className="text-muted" />}
         <span className="text-[12.5px] font-medium">{family.title}</span>
-        <span className="ml-auto text-[11px] text-faint">{family.models.length}</span>
+        <span className="ml-auto text-[11px] text-faint">{count}</span>
       </button>
       {open && (
         <div id={listId} className="ml-3 border-l border-line pl-1">
@@ -82,6 +89,10 @@ export function LibraryPanel() {
   const save = useSaveCurrent();
   const replaceWs = useStore((s) => s.replaceWs);
 
+  const [query, setQuery] = useState("");
+  const terms = useMemo(() => searchTerms(query), [query]);
+  const searching = terms.length > 0;
+
   const refresh = () => void listSaved().then(setSaved, () => setSaved([]));
   useEffect(() => {
     refresh();
@@ -89,79 +100,123 @@ export function LibraryPanel() {
     return () => window.removeEventListener("jinjr:saved", refresh);
   }, []);
 
+  const shownSaved = saved.filter((item) => matchesTerms(terms, item.workspace.name, item.workspace.source?.repo));
+  const presets = BUILDER_PRESETS.filter((preset) => matchesTerms(terms, preset.title, preset.description));
+  const families = useMemo(
+    () =>
+      GALLERY.map((family) => ({
+        family,
+        models: family.models.filter((model) => matchesTerms(terms, family.title, model.title, model.repo, model.note)),
+      })).filter(({ models }) => models.length),
+    [terms],
+  );
+  const nothing = searching && !shownSaved.length && !presets.length && !families.length;
+
   return (
-    <div className="h-full overflow-auto p-2.5">
-      <Heading>Saved in this browser</Heading>
-      {saved.map((item) => (
-        <div key={item.id} className="group flex items-center">
-          <button type="button" className={rowClass} onClick={() => replaceWs(fromShared(item.workspace), { savedId: item.id })}>
-            <span className="block truncate text-[12.5px] font-medium">{item.workspace.name}</span>
-            <span className="block text-[11px] text-muted">{new Date(item.savedAt).toLocaleString()}</span>
-          </button>
-          <IconButton label={`Delete ${item.workspace.name}`} onClick={() => void deleteSaved(item.id).then(refresh)}>
-            <Trash2 size={12} />
-          </IconButton>
-        </div>
-      ))}
-      {!saved.length && <p className="px-2 text-[12px] text-muted">Nothing saved yet.</p>}
-      <div className="mt-1.5 px-1">
-        <Button size="sm" onClick={() => void save()}>Save current template</Button>
-      </div>
-
-      <Heading>Starter formats</Heading>
-      {BUILDER_PRESETS.map((preset) => (
-        <button
-          key={preset.id}
-          type="button"
-          className={rowClass}
-          onClick={() => {
-            const family = FAMILIES.find((f) => f.id === preset.options.family)!;
-            const ws = useStore.getState().ws;
-            replaceWs({
-              ...ws,
-              name: preset.title,
-              template: buildTemplate(preset.options),
-              vars: { ...Object.fromEntries(Object.entries(ws.vars).filter(([k]) => !/_token$/.test(k))), ...family.tokens },
-              source: null,
-              siblings: [],
-              tokenizer: { addBosToken: null, addedTokens: family.special, hasTokenizerJson: false },
-            });
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="shrink-0 border-b border-line p-2">
+        <input
+          type="search"
+          aria-label="Search the library"
+          className={inputClass}
+          placeholder="Search: qwen, tools, thinking…"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && query) {
+              event.stopPropagation();
+              setQuery("");
+            }
           }}
-        >
-          <span className="block text-[12.5px] font-medium">{preset.title}</span>
-          <span className="block text-[11.5px] text-muted">{preset.description}</span>
-        </button>
-      ))}
-      <div className="mt-1.5 px-1">
-        <Button size="sm" onClick={() => useStore.setState({ dialog: "builder" })}>Open the template builder…</Button>
+        />
       </div>
-
-      <Heading>From real models</Heading>
-      {error && <p className="mb-1 rounded-md bg-accent-soft px-2 py-1.5 text-[12px] text-accent">{error}</p>}
-      {GALLERY.map((family) => (
-        <FamilyFolder key={family.id} family={family}>
-          {family.models.map((model) => (
-            <button
-              key={model.repo}
-              type="button"
-              disabled={loading !== null}
-              className={rowClass}
-              onClick={async () => {
-                setLoading(model.repo);
-                setError(await loadRepo(model.repo));
-                setLoading(null);
-              }}
-            >
-              <span className="block text-[12.5px] font-medium">
-                {model.title} {loading === model.repo && <span className="font-normal text-muted">loading…</span>}
-              </span>
-              <span className="block font-mono text-[10.5px] text-faint">{model.repo}</span>
-              <span className="block text-[11.5px] text-muted">{model.note}</span>
+      <div className="min-h-0 flex-1 overflow-auto p-2.5">
+        {/* Always present, so screen readers announce when a search finds nothing. */}
+        <p aria-live="polite" className="px-2 text-[12px] text-muted empty:hidden">
+          {nothing ? `Nothing matches “${query.trim()}”.` : ""}
+        </p>
+        {(!searching || shownSaved.length > 0) && <Heading>Saved in this browser</Heading>}
+        {shownSaved.map((item) => (
+          <div key={item.id} className="group flex items-center">
+            <button type="button" className={rowClass} onClick={() => replaceWs(fromShared(item.workspace), { savedId: item.id })}>
+              <span className="block truncate text-[12.5px] font-medium">{item.workspace.name}</span>
+              <span className="block text-[11px] text-muted">{new Date(item.savedAt).toLocaleString()}</span>
             </button>
-          ))}
-        </FamilyFolder>
-      ))}
-      <p className="mt-2 px-2 text-[11.5px] text-faint">Templates are downloaded from the Hugging Face Hub when you click; each belongs to its model's repo and licence.</p>
+            <IconButton label={`Delete ${item.workspace.name}`} onClick={() => void deleteSaved(item.id).then(refresh)}>
+              <Trash2 size={12} />
+            </IconButton>
+          </div>
+        ))}
+        {!searching && !saved.length && <p className="px-2 text-[12px] text-muted">Nothing saved yet.</p>}
+        {!searching && (
+          <div className="mt-1.5 px-1">
+            <Button size="sm" onClick={() => void save()}>Save current template</Button>
+          </div>
+        )}
+
+        {presets.length > 0 && <Heading>Starter formats</Heading>}
+        {presets.map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            className={rowClass}
+            onClick={() => {
+              const family = FAMILIES.find((f) => f.id === preset.options.family)!;
+              const ws = useStore.getState().ws;
+              replaceWs({
+                ...ws,
+                name: preset.title,
+                template: buildTemplate(preset.options),
+                vars: { ...Object.fromEntries(Object.entries(ws.vars).filter(([k]) => !/_token$/.test(k))), ...family.tokens },
+                source: null,
+                siblings: [],
+                tokenizer: { addBosToken: null, addedTokens: family.special, hasTokenizerJson: false },
+              });
+            }}
+          >
+            <span className="block text-[12.5px] font-medium">{preset.title}</span>
+            <span className="block text-[11.5px] text-muted">{preset.description}</span>
+          </button>
+        ))}
+        {!searching && (
+          <div className="mt-1.5 px-1">
+            <Button size="sm" onClick={() => useStore.setState({ dialog: "builder" })}>Open the template builder…</Button>
+          </div>
+        )}
+
+        {(!searching || families.length > 0) && <Heading>From real models</Heading>}
+        {/* Shown with the models it came from, not over the results of an unrelated search. */}
+        {error && (!searching || families.length > 0) && (
+          <p className="mb-1 rounded-md bg-accent-soft px-2 py-1.5 text-[12px] text-accent">{error}</p>
+        )}
+        {families.map(({ family, models }) => (
+          // A new key when a search starts or ends, so folders open for the search and fold back after it.
+          <FamilyFolder key={`${family.id}${searching ? ":search" : ""}`} family={family} count={models.length} searching={searching}>
+            {models.map((model) => (
+              <button
+                key={model.repo}
+                type="button"
+                disabled={loading !== null}
+                className={rowClass}
+                onClick={async () => {
+                  setLoading(model.repo);
+                  setError(await loadRepo(model.repo));
+                  setLoading(null);
+                }}
+              >
+                <span className="block text-[12.5px] font-medium">
+                  {model.title} {loading === model.repo && <span className="font-normal text-muted">loading…</span>}
+                </span>
+                <span className="block font-mono text-[10.5px] text-faint">{model.repo}</span>
+                <span className="block text-[11.5px] text-muted">{model.note}</span>
+              </button>
+            ))}
+          </FamilyFolder>
+        ))}
+        {(!searching || families.length > 0) && (
+          <p className="mt-2 px-2 text-[11.5px] text-faint">Templates are downloaded from the Hugging Face Hub when you click; each belongs to its model's repo and licence.</p>
+        )}
+      </div>
     </div>
   );
 }
