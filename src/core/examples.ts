@@ -1,8 +1,10 @@
 /**
  * Loading the example conversations into a workspace, and fitting the inputs to
- * a model's named template (`rag`, `tool_use`) when the user switches to one.
+ * a model's named template (`rag`, `tool_use`) when the user switches to one,
+ * and explaining renders that failed on how an input was passed.
  */
 import { SAMPLE_DOCUMENT, SAMPLE_TOOL_CALL, SCENARIOS, WEATHER_TOOL, type Scenario } from "./analyze/scenarios";
+import { TRANSFORMERS_PARITY_VERSION, type RenderContext, type RenderResult } from "../engines/types";
 import { defaultWorkspace, isRecord, type Message, type Workspace } from "./workspace";
 
 /**
@@ -165,6 +167,97 @@ export function noneInputs(failure: { error: string; line?: number }, template: 
   const line = failure.line ? template.split("\n")[failure.line - 1] : undefined;
   return (["tools", "documents"] as const).filter((field) => ws[field] === null && usesInput(field, line ?? template));
 }
+
+/**
+ * Whether a number in valid JSON text would reach Python as another value once
+ * parsed here: Python's json reads an integer literal exactly and any other as
+ * a float, while the parsed object reaches Python's engine through
+ * JSON.stringify. So an integer beyond 2^53 is rounded, a float out of range
+ * becomes null, and a whole float below 1e21 (`1.0`, `-0.0`, `2e3`) becomes an
+ * integer, which a template's `is float` tells apart.
+ */
+const changesNumber = (json: string): boolean =>
+  [...json.matchAll(/"(?:\\.|[^"\\])*"|-?\d+(\.\d+)?([eE][+-]?\d+)?/g)].some(([token, fraction, exponent]) => {
+    if (token[0] === '"') return false;
+    const value = Number(token);
+    if (fraction === undefined && exponent === undefined) return !Number.isSafeInteger(value);
+    return !Number.isFinite(value) || (Number.isInteger(value) && Math.abs(value) < 1e21);
+  });
+
+/**
+ * The object a string holds when it is a JSON object, as OpenAI clients send a
+ * tool call's arguments. Not when a number in it would change on the way to
+ * Python, so the parsed arguments would no longer be the ones sent.
+ */
+function jsonObject(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "string") return undefined;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return isRecord(parsed) && !changesNumber(value) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A tool call with its arguments parsed, or the same call when they are not a JSON string. */
+function parseCall(call: unknown): unknown {
+  if (!isRecord(call)) return call;
+  let next = call;
+  // {function: {arguments}} as in OpenAI's format, or a flat {arguments} that some templates also accept.
+  const nested = isRecord(call.function) ? jsonObject(call.function.arguments) : undefined;
+  if (nested) next = { ...next, function: { ...(call.function as Record<string, unknown>), arguments: nested } };
+  const flat = jsonObject(call.arguments);
+  if (flat) next = { ...next, arguments: flat };
+  return next;
+}
+
+/**
+ * The messages with every assistant tool call's arguments that is a JSON string
+ * replaced by the object it holds, or null when there are none. Serving engines
+ * do this before rendering (vLLM's `_postprocess_messages`); transformers does
+ * not. Unchanged messages, and entries that are not messages, are returned as they are.
+ */
+export function parseArguments(messages: Message[]): Message[] | null {
+  let changed = false;
+  const next = messages.map((message) => {
+    if (!isRecord(message) || message.role !== "assistant" || !Array.isArray(message.tool_calls)) return message;
+    const calls = message.tool_calls.map(parseCall);
+    if (calls.every((call, i) => call === (message.tool_calls as unknown[])[i])) return message;
+    changed = true;
+    return { ...message, tool_calls: calls };
+  });
+  return changed ? next : null;
+}
+
+/**
+ * For a render that failed: whether it failed because tool-call arguments are
+ * JSON strings where the template expects a dict, that is, whether the same
+ * render succeeds with them parsed.
+ *
+ * Pass the Python engine, which mirrors transformers. transformers passes
+ * arguments as they are, which is what the hint says; if it ever parses them
+ * itself and transformers_env.py follows, the render no longer fails and the
+ * hint is not shown.
+ */
+export async function fixedByParsingArguments(
+  render: (context: RenderContext) => Promise<RenderResult>,
+  context: RenderContext,
+): Promise<boolean> {
+  // Every entry is kept, messages or not, so the render differs from the failed one only in the arguments.
+  const messages = Array.isArray(context.messages) ? parseArguments(context.messages as Message[]) : null;
+  if (messages === null) return false;
+  try {
+    return (await render({ ...context, messages })).ok;
+  } catch {
+    // Parsed arguments the engine could not even take (too deeply nested to serialize) explain nothing.
+    return false;
+  }
+}
+
+/** Why a render failed when fixedByParsingArguments says so. Text in backticks is code. */
+export const STRING_ARGUMENTS_HINT =
+  "A tool call's `arguments` is a JSON string, as OpenAI clients send it, and this template expects a dict. " +
+  `transformers passes it as is (checked against transformers ${TRANSFORMERS_PARITY_VERSION}); vLLM parses it before rendering.`;
 
 /**
  * The input change for switching from the template named `from` to the one

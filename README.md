@@ -19,6 +19,7 @@ It is a static site. There is no server: templates render in your browser.
 - Inputs as a form or as JSON: messages (including content parts, tool calls, reasoning), tools, documents, and every variable the template reads (`add_generation_prompt`, `enable_thinking`, `bos_token`, ...), detected automatically. Messages are reordered by dragging, and a field set on a message, such as its reasoning, is always shown. Setting a variable fills in a value of the right kind that the template accepts: one it compares the variable against, such as `thinking_mode` "chat" for DeepSeek but "enabled" for MiniMax.
 - `continue_final_message` is emulated the way transformers does it.
 - A template that uses `tools` or `documents` as a list fails when none are passed, because transformers then passes None. The error says so and offers to pass a sample, and Explain draws such an input dashed in grey.
+- A tool call's `arguments` given as a JSON string, as OpenAI clients send it, fails on a template that expects a dict: transformers passes it unchanged, while vLLM parses it before rendering. When the Python render works with the arguments parsed, the error says so and offers to parse them.
 
 **Understand**
 
@@ -65,7 +66,7 @@ Because this works on the template text, it is the same for both engines.
 
 ## How faithful is it?
 
-- `src/engines/transformers_env.py` mirrors the environment in `transformers/utils/chat_template_utils.py`. `pnpm parity` renders every template in the corpus with both and fails on any difference. It was last run against transformers 5.27.0: 594 cases, all identical.
+- `src/engines/transformers_env.py` mirrors the environment in `transformers/utils/chat_template_utils.py`. `pnpm parity` renders every template in the corpus with both and fails on any difference. It was last run against transformers 5.27.0: 649 cases, all identical, including one per template with tool-call arguments as a JSON string.
 - The lexer and whitespace rules are fuzzed against real Jinja2 with 2,000 random templates.
 - The tracer is run over the templates of 51 popular models in ten scenarios; every render that succeeds must be traced exactly.
 - Every example in the reference and every lesson solution is rendered against real Jinja2 in the test suite.

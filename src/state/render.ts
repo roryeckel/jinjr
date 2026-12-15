@@ -5,6 +5,7 @@
  */
 import { checkPrefixStability } from "../core/analyze/prefix";
 import { guessVariables } from "../core/analyze/variables";
+import { fixedByParsingArguments } from "../core/examples";
 import { tracedRender } from "../core/trace";
 import { buildContext } from "../core/workspace";
 import { getEngines } from "../engines/pool";
@@ -41,10 +42,21 @@ async function renderNow() {
     analysis,
   );
   if (stale()) return;
-  useStore.setState((s) => ({ results: { ...s.results, jinja2: reference }, resultTemplate: { ...s.resultTemplate, jinja2: ws.template } }));
+  useStore.setState((s) => ({
+    results: { ...s.results, jinja2: reference },
+    resultTemplate: { ...s.resultTemplate, jinja2: ws.template },
+    stringArguments: null,
+  }));
 
   // A template that ran out of time would only do so again with slightly different inputs.
   const timedOut = !reference.ok && reference.timeout === true;
+  // Whether parsed tool-call arguments explain the failure. Kept with the workspace it was
+  // rendered from, so the hint shows only while that is still the current one.
+  const explained =
+    !reference.ok && !timedOut && (await fixedByParsingArguments((ctx) => jinja2.render(ws.template, ctx, ws.continueFinal), context));
+  if (stale()) return;
+  if (explained) useStore.setState({ stringArguments: ws });
+
   const [variables, flipped, prefix] = await Promise.all([
     jinja2.variables(ws.template),
     timedOut ? null : jinja2.render(ws.template, { ...context, add_generation_prompt: !context.add_generation_prompt }),
