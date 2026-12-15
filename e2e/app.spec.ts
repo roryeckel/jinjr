@@ -723,3 +723,25 @@ test("the builder writes a template that renders", async ({ page }) => {
   await page.getByRole("button", { name: "Use this template" }).click();
   await expect(output(page)).toContainText("<|start_header_id|>user<|end_header_id|>");
 });
+
+test("messages are reordered by dragging, and a field that is set is shown without opening anything", async ({ page }) => {
+  await setTemplate(page, LOOP);
+  await expect(output(page)).toContainText("<system>You are a helpful assistant.<user>Why is the sky blue?");
+  const inputs = pane(page, "Inputs");
+  const grips = inputs.getByRole("button", { name: "Drag to reorder" });
+  const from = (await grips.nth(0).boundingBox())!;
+  const onto = (await inputs.getByLabel("Content of message 1").boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  // Past the middle of the second card: the first would land below it.
+  await page.mouse.move(from.x, onto.y + onto.height + 4, { steps: 4 });
+  await expect(inputs.getByTestId("drop-line")).toHaveCount(1);
+  await page.mouse.up();
+  await expect(inputs.getByTestId("drop-line")).toHaveCount(0);
+  await expect(output(page)).toContainText("<user>Why is the sky blue?<system>You are a helpful assistant.");
+  await expect(inputs.getByLabel("Content of message 0")).toHaveValue("Why is the sky blue?");
+
+  await inputs.getByRole("button", { name: /^Examples/ }).click();
+  await page.getByText("Reasoning in history").click();
+  await expect(inputs.getByRole("textbox", { name: "reasoning_content" })).toBeVisible();
+});

@@ -1,6 +1,6 @@
 /** Everything the template receives: the conversation, tools, and variables. */
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, GripVertical, Plus, Trash2 } from "lucide-react";
+import { type PointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { SAMPLE_DOCUMENT, SAMPLE_TOOL_CALL, SCENARIOS, WEATHER_TOOL } from "../core/analyze/scenarios";
 import { ALWAYS_PASSED, KNOWN_VARIABLES, variableExample, variableKind } from "../core/analyze/variables";
 import { nextToolMessage, scenarioPatch } from "../core/examples";
@@ -70,7 +70,7 @@ function JsonArea({
   );
 }
 
-function MessageCard({ message, index, count }: { message: Message; index: number; count: number }) {
+function MessageCard({ message, index, count, grip }: { message: Message; index: number; count: number; grip: ReactNode }) {
   const patchWs = useStore((s) => s.patchWs);
   const [open, setOpen] = useState(false);
   const update = (next: Message | null, moveTo?: number) => {
@@ -89,8 +89,15 @@ function MessageCard({ message, index, count }: { message: Message; index: numbe
 
   return (
     <div className={cx("rounded-lg border border-line bg-panel", `border-l-[3px]`)} style={{ borderLeftColor: `var(--turn-${index % 6})` }}>
-      <div className="flex items-center gap-1 px-2 pt-1.5">
-        <span className="w-4 text-center text-[10.5px] font-semibold text-faint">{index}</span>
+      <div className="flex items-center gap-1.5 px-2 pt-1.5">
+        {grip}
+        <span
+          title={`Message ${index}`}
+          className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1 text-[10.5px] leading-none font-semibold text-ink tabular-nums"
+          style={{ backgroundColor: `var(--turn-${index % 6})` }}
+        >
+          {index}
+        </span>
         <select
           aria-label={`Role of message ${index}`}
           className="h-6 rounded-md border border-line bg-panel px-1 text-[12px] font-semibold"
@@ -111,11 +118,8 @@ function MessageCard({ message, index, count }: { message: Message; index: numbe
             onChange={(event) => update({ ...message, role: event.target.value })}
           />
         )}
-        {extras.map((key) => (
-          <Badge key={key} tone="info">{key}</Badge>
-        ))}
-        <div className="ml-auto flex items-center">
-          <IconButton label={open ? "Hide extra fields" : "Extra fields"} onClick={() => setOpen(!open)}>
+        <div className="-mr-1.5 ml-auto flex items-center">
+          <IconButton label={open ? "Hide the fields to add" : "Add fields"} aria-expanded={open} onClick={() => setOpen(!open)}>
             {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
           </IconButton>
           <IconButton label="Move up" disabled={index === 0} onClick={() => update(null, index - 1)}>
@@ -133,7 +137,7 @@ function MessageCard({ message, index, count }: { message: Message; index: numbe
         {isText ? (
           <textarea
             aria-label={`Content of message ${index}`}
-            className={cx(textareaClass, "!font-sans !text-[12.5px]")}
+            className={cx(textareaClass, "block !font-sans !text-[12.5px]")}
             rows={Math.min(8, Math.max(1, String(message.content ?? "").split("\n").length))}
             placeholder={message.content === undefined ? "(no content key)" : "Message text"}
             value={String(message.content ?? "")}
@@ -142,9 +146,9 @@ function MessageCard({ message, index, count }: { message: Message; index: numbe
         ) : (
           <JsonArea label={`Content parts of message ${index}`} value={message.content} onChange={(content) => update({ ...message, content })} rows={4} />
         )}
-        {open && (
+        {(open || extras.length > 0) && (
           <div className="mt-1.5 space-y-1.5 border-t border-line pt-1.5">
-            <div className="flex flex-wrap items-center gap-1">
+            {open && <div className="flex flex-wrap items-center gap-1">
               <Button
                 size="sm"
                 onClick={() =>
@@ -166,7 +170,8 @@ function MessageCard({ message, index, count }: { message: Message; index: numbe
                   <Plus size={11} /> {key}
                 </Button>
               ))}
-            </div>
+            </div>}
+            {/* A field that is set is always shown: hidden, it still changes the render. */}
             {extras.map((key) => (
               <div key={key}>
                 <div className="mb-0.5 flex items-center gap-1 text-[11px] text-muted">
@@ -184,7 +189,7 @@ function MessageCard({ message, index, count }: { message: Message; index: numbe
                 {typeof message[key] === "string" && !EXTRA_FIELDS[key]?.json ? (
                   <textarea
                     aria-label={key}
-                    className={textareaClass}
+                    className={cx(textareaClass, "block")}
                     rows={2}
                     value={message[key] as string}
                     onChange={(event) => update({ ...message, [key]: event.target.value })}
@@ -210,10 +215,77 @@ function MessagesTab() {
     patchWs({ messages: [...messages, message] });
   };
   const last = messages[messages.length - 1]?.role;
+
+  // Dragging a card by its grip. `slot` is the gap it would land in: 0 is above the first card.
+  const list = useRef<HTMLDivElement>(null);
+  const from = useRef<number | null>(null);
+  const [drag, setDrag] = useState<{ from: number; slot: number } | null>(null);
+  const slotAt = (y: number) => {
+    let slot = 0;
+    for (const card of list.current?.querySelectorAll("[data-message-card]") ?? []) {
+      const box = card.getBoundingClientRect();
+      if (y < box.top + box.height / 2) break;
+      slot++;
+    }
+    return slot;
+  };
+  const stop = () => {
+    from.current = null;
+    setDrag(null);
+  };
+  const grip = (index: number) => (
+    <IconButton
+      label="Drag to reorder"
+      className="-ml-1.5 cursor-grab touch-none active:cursor-grabbing"
+      onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        from.current = index;
+        setDrag({ from: index, slot: index });
+      }}
+      onPointerMove={(event: PointerEvent<HTMLButtonElement>) => {
+        if (from.current === null) return;
+        // Near the top or bottom of the pane, scroll to reach the rest of the list.
+        const scroller = list.current?.parentElement;
+        if (scroller) {
+          const box = scroller.getBoundingClientRect();
+          if (event.clientY < box.top + 28) scroller.scrollTop -= 12;
+          else if (event.clientY > box.bottom - 28) scroller.scrollTop += 12;
+        }
+        const slot = slotAt(event.clientY);
+        setDrag((current) => (current && current.slot !== slot ? { ...current, slot } : current));
+      }}
+      onPointerUp={(event: PointerEvent<HTMLButtonElement>) => {
+        const start = from.current;
+        stop();
+        if (start === null) return;
+        // Read the pointer here, not the last drawn slot: a quick release can outrun the last move.
+        const slot = slotAt(event.clientY);
+        const to = slot > start ? slot - 1 : slot;
+        if (to === start) return;
+        const next = [...useStore.getState().ws.messages];
+        const [item] = next.splice(start, 1);
+        next.splice(to, 0, item);
+        patchWs({ messages: next });
+      }}
+      onPointerCancel={stop}
+    >
+      <GripVertical size={13} />
+    </IconButton>
+  );
+  // No line where dropping would leave the card in place.
+  const mark = drag && drag.slot !== drag.from && drag.slot !== drag.from + 1 ? drag.slot : -1;
+  const line = (edge: string) => <div data-testid="drop-line" className={cx("pointer-events-none absolute inset-x-0 h-0.5 rounded bg-accent", edge)} />;
+
   return (
-    <div className="space-y-2 p-2.5">
+    <div ref={list} className={cx("space-y-2 p-2.5", drag && "select-none")}>
       {messages.map((message, i) => (
-        <MessageCard key={i} message={message} index={i} count={messages.length} />
+        <div key={i} data-message-card className={cx("relative", drag?.from === i && "opacity-50")}>
+          {mark === i && line("-top-[5px]")}
+          <MessageCard message={message} index={i} count={messages.length} grip={grip(i)} />
+          {mark === messages.length && i === messages.length - 1 && line("-bottom-[5px]")}
+        </div>
       ))}
       {!messages.length && <p className="px-1 text-muted">No messages. Templates usually expect at least one.</p>}
       <div className="flex flex-wrap items-center gap-1">

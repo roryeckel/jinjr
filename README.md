@@ -16,7 +16,7 @@ It is a static site. There is no server: templates render in your browser.
 **Render**
 
 - Two engines side by side: real Python Jinja2 (through Pyodide), configured exactly like `transformers.apply_chat_template`, and `@huggingface/jinja`, which transformers.js and the Hub widgets use. Any disagreement between them is reported.
-- Inputs as a form or as JSON: messages (including content parts, tool calls, reasoning), tools, documents, and every variable the template reads (`add_generation_prompt`, `enable_thinking`, `bos_token`, ...), detected automatically. Setting a variable fills in a value of the right kind that the template accepts: one it compares the variable against, such as `thinking_mode` "chat" for DeepSeek but "enabled" for MiniMax.
+- Inputs as a form or as JSON: messages (including content parts, tool calls, reasoning), tools, documents, and every variable the template reads (`add_generation_prompt`, `enable_thinking`, `bos_token`, ...), detected automatically. Messages are reordered by dragging, and a field set on a message, such as its reasoning, is always shown. Setting a variable fills in a value of the right kind that the template accepts: one it compares the variable against, such as `thinking_mode` "chat" for DeepSeek but "enabled" for MiniMax.
 - `continue_final_message` is emulated the way transformers does it.
 - A template that uses `tools` or `documents` as a list fails when none are passed, because transformers then passes None. The error says so and offers to pass a sample, and Explain draws such an input dashed in grey.
 
