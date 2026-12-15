@@ -70,6 +70,24 @@ function JsonArea({
   );
 }
 
+// Which card is which survives edits and moves, so a card's own state (an unfinished JSON edit, an open
+// row) stays with its message. Messages are plain data in the store, so the ids live beside them.
+const messageIds = new WeakMap<object, number>();
+let lastMessageId = 0;
+function keyOf(message: Message, index: number): string {
+  if (typeof message !== "object" || message === null) return `i${index}`;
+  let id = messageIds.get(message);
+  if (id === undefined) messageIds.set(message, (id = ++lastMessageId));
+  return `m${id}`;
+}
+/** An edit replaces the message object; the new one is the same card. */
+function sameCard(from: Message, to: Message) {
+  if (typeof from === "object" && from !== null && typeof to === "object" && to !== null) {
+    const id = messageIds.get(from);
+    if (id !== undefined) messageIds.set(to, id);
+  }
+}
+
 function MessageCard({ message, index, count, grip }: { message: Message; index: number; count: number; grip: ReactNode }) {
   const patchWs = useStore((s) => s.patchWs);
   const [open, setOpen] = useState(false);
@@ -78,8 +96,10 @@ function MessageCard({ message, index, count, grip }: { message: Message; index:
     if (moveTo !== undefined) {
       const [item] = messages.splice(index, 1);
       messages.splice(moveTo, 0, item);
-    } else if (next) messages[index] = next;
-    else messages.splice(index, 1);
+    } else if (next) {
+      sameCard(messages[index], next);
+      messages[index] = next;
+    } else messages.splice(index, 1);
     patchWs({ messages });
   };
   const isText = typeof message.content === "string" || message.content === undefined || message.content === null;
@@ -218,8 +238,10 @@ function MessagesTab() {
 
   // Dragging a card by its grip. `slot` is the gap it would land in: 0 is above the first card.
   const list = useRef<HTMLDivElement>(null);
-  const from = useRef<number | null>(null);
+  const active = useRef<{ pointer: number; from: number; startY: number; moved: boolean } | null>(null);
+  const pointerY = useRef(0);
   const [drag, setDrag] = useState<{ from: number; slot: number } | null>(null);
+  const dragging = drag !== null;
   const slotAt = (y: number) => {
     let slot = 0;
     for (const card of list.current?.querySelectorAll("[data-message-card]") ?? []) {
@@ -230,46 +252,76 @@ function MessagesTab() {
     return slot;
   };
   const stop = () => {
-    from.current = null;
+    active.current = null;
     setDrag(null);
   };
+  // The list changing under a drag (a message deleted, inputs replaced) makes the grabbed index mean something else.
+  useEffect(() => {
+    if (active.current) stop();
+  }, [messages]);
+  // Escape cancels; while the pointer rests near an edge, the pane keeps scrolling toward the rest of the list.
+  useEffect(() => {
+    if (!dragging) return;
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && stop();
+    window.addEventListener("keydown", onKey);
+    let frame = requestAnimationFrame(function tick() {
+      const scroller = list.current?.parentElement;
+      const y = pointerY.current;
+      if (scroller) {
+        // A press that has not moved is not yet a drag: a grip held near an edge must not scroll the list away.
+        const box = scroller.getBoundingClientRect();
+        const step = !active.current?.moved ? 0 : y < box.top + 28 ? -12 : y > box.bottom - 28 ? 12 : 0;
+        scroller.scrollTop += step;
+      }
+      // The cards also move under a still pointer (the wheel, the scroll above), so the gap is found every frame.
+      const slot = slotAt(y);
+      setDrag((current) => (current && current.slot !== slot ? { ...current, slot } : current));
+      frame = requestAnimationFrame(tick);
+    });
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      cancelAnimationFrame(frame);
+    };
+  }, [dragging]);
   const grip = (index: number) => (
     <IconButton
       label="Drag to reorder"
+      // Keyboard users reorder with Move up and Move down.
+      tabIndex={-1}
       className="-ml-1.5 cursor-grab touch-none active:cursor-grabbing"
       onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {
-        if (event.button !== 0) return;
+        // One drag at a time: a second finger does not take over the first.
+        if (event.button !== 0 || active.current) return;
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
-        from.current = index;
+        active.current = { pointer: event.pointerId, from: index, startY: event.clientY, moved: false };
+        pointerY.current = event.clientY;
         setDrag({ from: index, slot: index });
       }}
       onPointerMove={(event: PointerEvent<HTMLButtonElement>) => {
-        if (from.current === null) return;
-        // Near the top or bottom of the pane, scroll to reach the rest of the list.
-        const scroller = list.current?.parentElement;
-        if (scroller) {
-          const box = scroller.getBoundingClientRect();
-          if (event.clientY < box.top + 28) scroller.scrollTop -= 12;
-          else if (event.clientY > box.bottom - 28) scroller.scrollTop += 12;
-        }
+        if (active.current?.pointer !== event.pointerId) return;
+        pointerY.current = event.clientY;
+        if (Math.abs(event.clientY - active.current.startY) > 4) active.current.moved = true;
         const slot = slotAt(event.clientY);
         setDrag((current) => (current && current.slot !== slot ? { ...current, slot } : current));
       }}
       onPointerUp={(event: PointerEvent<HTMLButtonElement>) => {
-        const start = from.current;
+        const start = active.current;
+        if (start?.pointer !== event.pointerId) return;
         stop();
-        if (start === null) return;
+        // A click on the grip that never moved is not a drop.
+        if (!start.moved) return;
         // Read the pointer here, not the last drawn slot: a quick release can outrun the last move.
         const slot = slotAt(event.clientY);
-        const to = slot > start ? slot - 1 : slot;
-        if (to === start) return;
+        const to = slot > start.from ? slot - 1 : slot;
+        if (to === start.from) return;
         const next = [...useStore.getState().ws.messages];
-        const [item] = next.splice(start, 1);
+        const [item] = next.splice(start.from, 1);
         next.splice(to, 0, item);
         patchWs({ messages: next });
       }}
-      onPointerCancel={stop}
+      onPointerCancel={(event: PointerEvent<HTMLButtonElement>) => active.current?.pointer === event.pointerId && stop()}
+      onLostPointerCapture={(event: PointerEvent<HTMLButtonElement>) => active.current?.pointer === event.pointerId && stop()}
     >
       <GripVertical size={13} />
     </IconButton>
@@ -281,7 +333,7 @@ function MessagesTab() {
   return (
     <div ref={list} className={cx("space-y-2 p-2.5", drag && "select-none")}>
       {messages.map((message, i) => (
-        <div key={i} data-message-card className={cx("relative", drag?.from === i && "opacity-50")}>
+        <div key={keyOf(message, i)} data-message-card className={cx("relative", drag?.from === i && "opacity-50")}>
           {mark === i && line("-top-[5px]")}
           <MessageCard message={message} index={i} count={messages.length} grip={grip(i)} />
           {mark === messages.length && i === messages.length - 1 && line("-bottom-[5px]")}

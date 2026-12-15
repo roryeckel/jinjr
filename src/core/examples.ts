@@ -42,7 +42,8 @@ export function scenarioPatch(scenario: Scenario, vars: Record<string, unknown>)
   const { messages, tools, documents, ...scenarioVars } = scenario.context;
   const kept = Object.fromEntries(Object.entries(vars).filter(([variable]) => variable !== "add_generation_prompt"));
   return {
-    messages: messages as Message[],
+    // Copies, so that a message from an example is a new message to the form, not the last one loaded.
+    messages: (messages as Message[]).map((message) => ({ ...message })),
     tools: (tools as unknown[] | undefined) ?? null,
     documents: (documents as unknown[] | undefined) ?? null,
     vars: { ...kept, ...scenarioVars },
