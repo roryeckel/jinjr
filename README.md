@@ -27,7 +27,7 @@ It is a static site. There is no server: templates render in your browser.
 - **Trace.** Point at any part of the output to highlight the template code that wrote it, with its loop iteration. Point at template code to see everything it wrote.
 - **Coverage.** Branches that did not run with the current inputs are faded, and loops show how many times they ran.
 - **Step through.** Play the render back piece by piece.
-- **Hover docs.** Every tag, filter, test, variable and delimiter explains itself, including what whitespace it strips. Behaviour that recently changed in transformers or Jinja2 names the version it starts from and says what older versions do. The same 235 entries are a searchable reference.
+- **Hover docs.** Every tag, filter, test, variable and delimiter explains itself, including what whitespace it strips. Behaviour that depends on the version of transformers, Jinja2, `@huggingface/jinja` or vLLM names the version it starts from and says what older versions do. The same 235 entries are a searchable reference.
 - **Whitespace and special tokens** are drawn visibly in the output, coloured by turn, with `{% generation %}` spans marked.
 
 **Check**

@@ -26,9 +26,10 @@ export type DocCategory =
  * Behaviour that is only true from some release on. A serving engine pins its own
  * versions, so a reader may well be on an older one. Keep such a sentence out of
  * `detail`, and check both sides against the real releases before adding a note.
+ * An entry that only mentions another entry's dated fact may name the release inline.
  */
 export interface VersionNote {
-  package: "transformers" | "Jinja2";
+  package: "transformers" | "Jinja2" | "@huggingface/jinja" | "vLLM";
   /** The first release that behaves this way, in full: "5.21.0". */
   since: string;
   /** What happens from that release on. */
@@ -52,7 +53,7 @@ export interface DocEntry {
   summary: string;
   /** Up to three more sentences: behaviour worth knowing in chat templates, common mistakes. */
   detail?: string;
-  /** Behaviour that depends on the version of transformers or Jinja2. */
+  /** Behaviour that depends on the version of transformers, a template engine or a serving engine. */
   versions?: VersionNote[];
   /**
    * A short Jinja snippet. When it ends with a `{# → text #}` comment, `text` is what the
@@ -250,14 +251,42 @@ const STATEMENTS: DocEntry[] = [
   statement("break", {
     summary: "Leaves the innermost `for` loop immediately.",
     detail:
-      "Not part of core Jinja: transformers enables the `jinja2.ext.loopcontrols` extension, so it works in chat templates but may be a syntax error in other Jinja setups. @huggingface/jinja 0.5 also discards what the same iteration printed before the `break`, so put it first in the loop body.",
+      "Not part of core Jinja, so it may be a syntax error in other Jinja setups. @huggingface/jinja discards what the same iteration printed before the `break`, so put it first in the loop body.",
+    versions: [
+      {
+        package: "transformers",
+        since: "4.45.0",
+        now: "transformers enables the `jinja2.ext.loopcontrols` extension, so the tag works in chat templates.",
+        before: "The tag is a syntax error.",
+      },
+      {
+        package: "@huggingface/jinja",
+        since: "0.4.1",
+        now: "The tag is supported.",
+        before: "The tag is an error.",
+      },
+    ],
     example: "{% for n in [1, 2, 3, 4] %}{% if n == 3 %}{% break %}{% endif %}{{ n }}{% endfor %} {# → 12 #}",
     transformers: true,
   }),
   statement("continue", {
     summary: "Skips the rest of the current iteration and moves on to the next item.",
     detail:
-      "Not part of core Jinja: transformers enables the `jinja2.ext.loopcontrols` extension. @huggingface/jinja 0.5 also discards what the same iteration printed before the `continue`, so put it first in the loop body.",
+      "Not part of core Jinja, so it may be a syntax error in other Jinja setups. @huggingface/jinja discards what the same iteration printed before the `continue`, so put it first in the loop body.",
+    versions: [
+      {
+        package: "transformers",
+        since: "4.45.0",
+        now: "transformers enables the `jinja2.ext.loopcontrols` extension, so the tag works in chat templates.",
+        before: "The tag is a syntax error.",
+      },
+      {
+        package: "@huggingface/jinja",
+        since: "0.4.1",
+        now: "The tag is supported.",
+        before: "The tag is an error.",
+      },
+    ],
     example: "{% for n in [1, 2, 3, 4] %}{% if n is even %}{% continue %}{% endif %}{{ n }}{% endfor %} {# → 13 #}",
     transformers: true,
   }),
@@ -275,7 +304,21 @@ const STATEMENTS: DocEntry[] = [
   statement("generation", {
     summary: "Marks the text the model itself generates, so transformers can build an assistant-token mask.",
     detail:
-      "The body renders unchanged. transformers records where it lands in the output and returns those positions when `apply_chat_template` is called with `return_assistant_tokens_mask=True`, which helps to train on assistant tokens only. Plain Jinja2 does not know this tag and reports a syntax error.",
+      "The body renders unchanged, but in transformers a variable set inside it keeps its old value after the block; @huggingface/jinja keeps the new one. The mask helps to train on assistant tokens only. Plain Jinja2 does not know this tag and reports a syntax error.",
+    versions: [
+      {
+        package: "transformers",
+        since: "4.43.0",
+        now: "transformers accepts the tag and records where its body lands; `apply_chat_template` returns the mask when called with `return_dict=True` and `return_assistant_tokens_mask=True`.",
+        before: "The tag is a syntax error.",
+      },
+      {
+        package: "@huggingface/jinja",
+        since: "0.5.1",
+        now: "The body renders unchanged; there is no mask.",
+        before: "0.5.0 silently drops the body, and earlier ones fail on the tag.",
+      },
+    ],
     example: "<|assistant|>{% generation %}{{ messages[-2].content }}<|end|>{% endgeneration %}",
     transformers: true,
   }),
@@ -336,7 +379,15 @@ const KEYWORDS: DocEntry[] = [
   keyword("not", {
     summary: "Negates a condition.",
     detail:
-      "It binds more loosely than comparisons and tests, so `not x is defined` and `not a == b` negate the whole check. `x is not defined` and `x not in y` say the same more readably.",
+      "It binds more loosely than comparisons and tests, so `not x is defined` and `not a == b` negate the whole check. `x is not defined` and `a != b` say the same more readably.",
+    versions: [
+      {
+        package: "@huggingface/jinja",
+        since: "0.5.11",
+        now: "An empty list or dict counts as false, as in Jinja2, so `not []` is true.",
+        before: "`not` gives false for an empty list or dict, so `{% if not tools %}` is skipped when `tools` is an empty list.",
+      },
+    ],
     example: "{{ not [] }} {{ not 'text' }} {# → True False #}",
   }),
   keyword("and", {
@@ -404,7 +455,7 @@ const KEYWORDS: DocEntry[] = [
   keyword("none", {
     summary: "The null value: Python's None, and what a JSON null becomes.",
     detail:
-      "Printed directly it appears as the text `None`, a common source of stray `None` in prompts, so check with `is none` or plain truthiness first. A variable that was never passed is undefined, not none: `x is none` is false for it. transformers passes `tools` and `documents` as none when they are not given.",
+      "Printed directly it appears as the text `None`, a common source of stray `None` in prompts, so check with `is none` or plain truthiness first. A variable that was never passed is undefined, not none: `x is none` is false for it. Since 4.42, transformers passes `tools` and `documents` as none when they are not given.",
     example: "{{ none }} {{ none is none }} {{ none | tojson }} {# → None True null #}",
   }),
   keyword("None", {
@@ -514,6 +565,14 @@ const OPERATORS: DocEntry[] = [
   operator("//", {
     summary: "Divides two numbers and rounds the result down to a whole number.",
     detail: "It rounds towards negative infinity, as in Python, so `-7 // 2` is -4.",
+    versions: [
+      {
+        package: "@huggingface/jinja",
+        since: "0.5.10",
+        now: "The operator is supported.",
+        before: "The operator is an error.",
+      },
+    ],
     example: "{{ 7 // 2 }} {{ -7 // 2 }} {# → 3 -4 #}",
   }),
   operator("%", {
@@ -526,6 +585,14 @@ const OPERATORS: DocEntry[] = [
     summary: "Raises the left number to the power of the right one.",
     detail:
       "Unlike Python, Jinja evaluates a chain of powers from left to right (`2 ** 3 ** 2` is 64) and applies a leading minus first (`-2 ** 2` is 4).",
+    versions: [
+      {
+        package: "@huggingface/jinja",
+        since: "0.5.10",
+        now: "The operator is supported.",
+        before: "The operator is an error.",
+      },
+    ],
     example: "{{ 2 ** 10 }} {# → 1024 #}",
   }),
   operator("=", {
@@ -548,14 +615,28 @@ const FILTERS: DocEntry[] = [
     signature: "tojson(ensure_ascii=False, indent=None, separators=None, sort_keys=False)",
     summary: "Serializes a value to a JSON string.",
     detail:
-      "Use it whenever a dict or list goes into the prompt, such as tool schemas and tool-call arguments: printed directly they come out as Python text with single quotes, `True` and `None`, which is not JSON. transformers replaces Jinja's own filter with plain `json.dumps`, so non-ASCII text is kept and `<`, `>`, `&` and `'` are not escaped. Pass options by keyword, as in `tojson(indent=2)`: the first positional argument is `ensure_ascii`, not `indent`.",
+      "Use it whenever a dict or list goes into the prompt, such as tool schemas and tool-call arguments: printed directly they come out as Python text with single quotes, `True` and `None`, which is not JSON. Pass options by keyword, as in `tojson(indent=2)`.",
+    versions: [
+      {
+        package: "transformers",
+        since: "4.42.0",
+        now: "transformers replaces Jinja's own filter with plain `json.dumps`: non-ASCII text is kept and `<`, `>`, `&` and `'` are not escaped. The first positional argument is `ensure_ascii`, not `indent`.",
+        before: "Jinja's own filter runs: it sorts the keys, escapes non-ASCII text and those four characters, and takes `indent` as its only option.",
+      },
+      {
+        package: "@huggingface/jinja",
+        since: "0.5.4",
+        now: "The options `ensure_ascii`, `separators` and `sort_keys` take effect.",
+        before: "0.3.0 to 0.5.3 silently ignore every option but `indent`, and earlier ones have no `tojson`.",
+      },
+    ],
     example: "{{ {'city': 'Zürich', 'ok': true, 'n': none} | tojson }}\n{# → {\"city\": \"Zürich\", \"ok\": true, \"n\": null} #}",
     transformers: true,
   }),
   filter("length", {
     summary: "Gives the number of items in a list or dict, or of characters in a string.",
     detail:
-      "An undefined value has length 0, but `none` raises a TypeError: `tools | length` fails when no tools were passed, so check `{% if tools %}` first. Filters bind more tightly than comparisons, so `messages | length > 1` needs no parentheses. The lazy results of `selectattr` or `map` need `| list` before `| length`.",
+      "An undefined value has length 0, but `none` raises a TypeError: since transformers 4.42, `tools | length` fails when no tools were passed, so check `{% if tools %}` first. Filters bind more tightly than comparisons, so `messages | length > 1` needs no parentheses. The lazy results of `selectattr` or `map` need `| list` before `| length`.",
     example: "{{ ['a', 'b'] | length }} {{ 'abc' | length }} {# → 2 3 #}",
   }),
   filter("count", {
@@ -691,6 +772,14 @@ const FILTERS: DocEntry[] = [
     summary: "Applies a filter to every item, or with `attribute=` takes one attribute out of every item.",
     detail:
       "`messages | map(attribute='role') | list` is the list of roles, and a dotted path such as `attribute='function.name'` reaches into nested dicts. The other form, `map('trim')` or `map('replace', 'a', 'b')`, runs a filter on each item and is not supported by @huggingface/jinja. In Jinja2 the result is a lazy iterator.",
+    versions: [
+      {
+        package: "@huggingface/jinja",
+        since: "0.5.2",
+        now: "A dotted path such as `attribute='function.name'` reaches into nested dicts, as in Jinja2.",
+        before: "0.3.0 to 0.5.1 look for a single key named `function.name`, so nested values are not found. Earlier ones have no `map`.",
+      },
+    ],
     example: "{{ [{'n': 'a'}, {'n': 'b'}] | map(attribute='n') | join(',') }} {# → a,b #}",
   }),
   filter("items", {
@@ -905,7 +994,7 @@ const TESTS: DocEntry[] = [
   test("defined", {
     summary: "True when the variable or attribute exists, even if its value is none or empty.",
     detail:
-      "The standard way to make a template argument optional: `{% if enable_thinking is defined and enable_thinking %}`. It works on missing keys too (`message.tool_calls is defined`), but the parent must exist: `a.b is defined` raises when `a` is undefined. `tools` and `documents` are always defined in transformers, so check them with `{% if tools %}`.",
+      "The standard way to make a template argument optional: `{% if enable_thinking is defined and enable_thinking %}`. It works on missing keys too (`message.tool_calls is defined`), but the parent must exist: `a.b is defined` raises when `a` is undefined. Since 4.42, transformers always defines `tools` and `documents`, so check them with `{% if tools %}`.",
     example: "{{ missing is defined }} {{ none is defined }} {# → False True #}",
   }),
   test("undefined", {
@@ -916,7 +1005,7 @@ const TESTS: DocEntry[] = [
   test("none", {
     summary: "True when the value is none, which is what a JSON null becomes.",
     detail:
-      "It is false for an undefined variable or a missing key, which is a different state. For message fields use `{% if message.content %}`, which is safe for both. `tools is none` does work, because `tools` is passed as none when absent.",
+      "It is false for an undefined variable or a missing key, which is a different state. For message fields use `{% if message.content %}`, which is safe for both. `tools is none` does work since transformers 4.42, which passes `tools` as none when absent.",
     versions: [
       {
         package: "transformers",
@@ -1164,6 +1253,20 @@ const GLOBALS: DocEntry[] = [
     summary: "Gives the current date and time, formatted with a Python `strftime` pattern.",
     detail:
       "Templates use it to put today's date into the system prompt: `strftime_now('%d %b %Y')` gives text like `08 Dec 2026`. It reads the clock of the machine that renders the template, so the same conversation renders differently from day to day, which defeats prompt caching and exact-match tests.",
+    versions: [
+      {
+        package: "transformers",
+        since: "4.45.0",
+        now: "transformers defines it for every template.",
+        before: "It is undefined, so calling it fails. Templates that must work there check `strftime_now is defined` first.",
+      },
+      {
+        package: "@huggingface/jinja",
+        since: "0.5.0",
+        now: "The function is available.",
+        before: "It is undefined, so calling it fails.",
+      },
+    ],
     example: "{{ strftime_now('%Y-%m-%d') }}",
     transformers: true,
   }),
@@ -1208,13 +1311,29 @@ const VARIABLES: DocEntry[] = [
   variable("tools", {
     summary: "The tools the model may call, as a list of JSON-schema function definitions, or none.",
     detail:
-      "transformers turns Python functions passed as tools into dicts of the form `{'type': 'function', 'function': {'name', 'description', 'parameters'}}` before rendering. The variable is always defined and is `none` when no tools were passed, so write `{% if tools %}` rather than `is defined`. Print each tool with `tojson`.",
+      "Check it with `{% if tools %}`, which is safe whether it is none, undefined or an empty list, rather than with `is defined`. Print each tool with `tojson`.",
+    versions: [
+      {
+        package: "transformers",
+        since: "4.42.0",
+        now: "It is always defined, and none when no tools were passed. A Python function is turned into a dict with `type` set to `'function'` and a `function` dict that holds `name`, `description` and `parameters`.",
+        before: "4.39 to 4.41 pass it on unchanged as an ordinary template argument, undefined when not given. Earlier ones cannot pass it to the template.",
+      },
+    ],
     example: "{% for tool in tools or [] %}\n{{ tool | tojson }}\n{% endfor %}",
   }),
   variable("documents", {
     summary: "Documents for retrieval-augmented generation, as a list of dicts, or none.",
     detail:
-      "transformers recommends dicts with `title` and `text` keys but does not enforce a shape, and only templates written for retrieval read the variable at all. Like `tools` it is always defined and is `none` when not passed.",
+      "transformers recommends dicts with `title` and `text` keys but does not enforce a shape, and only templates written for retrieval read the variable at all.",
+    versions: [
+      {
+        package: "transformers",
+        since: "4.42.0",
+        now: "Like `tools`, it is always defined, and none when not passed.",
+        before: "4.39 to 4.41 pass it on as an ordinary template argument, undefined when not given. Earlier ones cannot pass it to the template.",
+      },
+    ],
     example: "{% for doc in documents or [] %}\n{{ doc.title }}: {{ doc.text }}\n{% endfor %}",
   }),
   variable("add_generation_prompt", {
@@ -1596,6 +1715,12 @@ const MESSAGE_FIELDS: DocEntry[] = [
         now: "Before rendering, the first of `reasoning_content`, `thinking` and `reasoning` that has a value is copied to `reasoning_content`, and to `thinking` if the message has none of its own.",
         before: "Messages are passed unchanged, so a template that reads `reasoning_content` sees nothing when the caller sent `reasoning` or `thinking`.",
       },
+      {
+        package: "vLLM",
+        since: "0.22.0",
+        now: "Its chat server gives the template both `reasoning` and `reasoning_content`, whichever of the two the client sent.",
+        before: "0.16.0 to 0.21.0 ignore `reasoning_content` from the client, 0.11.1 to 0.15.1 accept both names, and earlier ones drop the reasoning.",
+      },
     ],
     example: "{% if messages[2].reasoning_content %}<think>{{ messages[2].reasoning_content }}</think>{% endif %}",
   }),
@@ -1632,7 +1757,7 @@ const MESSAGE_FIELDS: DocEntry[] = [
   }),
   message("description", {
     summary: "In a tool definition, the text that tells the model what the function or parameter is for.",
-    detail: "transformers takes it from the docstring when a Python function is passed as a tool. It may be missing, so templates that print tools by hand should check it first.",
+    detail: "For a Python function passed as a tool, transformers (4.42 and later) takes it from the docstring and raises an error without one. A schema written by hand may lack it, so templates that print tools themselves should check it first.",
     example: "{{ tools[0].function.description }}",
   }),
   message("parameters", {

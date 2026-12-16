@@ -196,7 +196,7 @@ export function runLints(input: LintInputs): Lint[] {
       severity: "info",
       title: "The engines are not compared while continue_final_message is on",
       detail:
-        "continue_final_message is applied by transformers after the template has rendered, and only the Python engine here does the same. The JavaScript engine shows the prompt without the cut.",
+        "continue_final_message is applied by transformers (4.45 and later) after the template has rendered, and only the Python engine here does the same. The JavaScript engine shows the prompt without the cut.",
     });
   } else if (jinja2 && hf) {
     if (jinja2.ok && hf.ok) {
