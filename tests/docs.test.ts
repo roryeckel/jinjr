@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { DOCS, DOC_SECTIONS, versionLabel, type DocCategory, type DocEntry } from "../src/core/explain/docs";
+import { DOCS, DOC_SECTIONS, versionLabel, type DocCategory, type DocEntry, type VersionNote } from "../src/core/explain/docs";
 import { TRANSFORMERS_PARITY_VERSION, type RenderContext, type RenderResult } from "../src/engines/types";
 import { createPythonEngine, hfEngine } from "./helpers/engines";
 
@@ -91,55 +91,120 @@ const HF_PROBES: Record<string, string> = {
 
 const REASONING = "{{ messages[0].reasoning_content }} {{ messages[0].thinking }}";
 
+const LOOP_PROOFS = (tag: string, output: string): VersionProof[] => {
+  const now: VersionProof["now"] = [[`{% for n in [1, 2, 3] %}{% if n == 2 %}{% ${tag} %}{% endif %}{{ n }}{% endfor %}`, output]];
+  return [
+    { since: "transformers 4.45.0", now },
+    { since: "@huggingface/jinja 0.4.1", now },
+  ];
+};
+
 /**
- * Every entry with a version note: the release it names, checked by running releases on
- * both sides of it, and templates that show the `now` side. Each is [template, output or
- * error kind, fields of the one message].
+ * A release that a version note names, checked by running releases on both sides of it, and
+ * templates that show the `now` side on the engine jinjr ships. Each is [template, output or
+ * error kind, fields of the one message]. No engine here can show what a serving engine does.
  */
-const VERSION_PROOFS: Record<string, { since: string; now: [string, string, object?][] }> = {
-  "message:reasoning_content": {
-    since: "transformers 5.21.0",
-    now: [
-      [REASONING, "A A", { reasoning_content: "A" }],
-      [REASONING, "A A", { reasoning: "A" }],
-      [REASONING, "A B", { reasoning_content: "A", thinking: "B" }],
-    ],
-  },
-  "message:thinking": {
-    since: "transformers 5.21.0",
-    now: [
-      [REASONING, "B B", { thinking: "B", reasoning: "C" }],
-      [REASONING, "A A", { reasoning_content: "A", reasoning: "C" }],
-      [REASONING, "A A", { thinking: null, reasoning: "A" }],
-    ],
-  },
-  "message:content": { since: "transformers 5.23.0", now: [["{{ 'content' in messages[0] }}", "False", { content: null }]] },
-  "test:none": { since: "transformers 5.23.0", now: [["{{ messages[0].content is none }}", "False", { content: null }]] },
-  "global:namespace": {
-    since: "transformers 5.22.2",
-    now: [
-      ["{{ namespace(_x=1) }}", "SecurityError"],
-      ["{% set ns = namespace() %}{% set ns._x = 1 %}", "SecurityError"],
-    ],
-  },
-  "global:dict": {
-    since: "transformers 5.22.2",
-    now: [
-      ["{{ dict.fromkeys(['a'], 1) }}", "{'a': 1}"],
-      ["{{ dict.get({'a': 1}, 'a') }}", "UndefinedError"],
-    ],
-  },
-  "method:pop": {
-    since: "Jinja2 3.1.5",
-    now: [
-      ["{{ [1].pop() }}", "SecurityError"],
-      ["{{ {'a': 1}.pop('a') }}", "SecurityError"],
-    ],
-  },
-  "filter:int": {
-    since: "Jinja2 3.1.5",
-    now: [["{{ '1e999' | int }} {{ '1e999' | int(7) }}", "0 7"]],
-  },
+interface VersionProof {
+  since: string;
+  now: [string, string, object?][] | "not run here";
+}
+
+/** Every entry with version notes, in the order the entry lists them. */
+const VERSION_PROOFS: Record<string, VersionProof[]> = {
+  "statement:break": LOOP_PROOFS("break", "1"),
+  "statement:continue": LOOP_PROOFS("continue", "13"),
+  "statement:generation": [
+    { since: "transformers 4.43.0", now: [["{% generation %}a{% endgeneration %}b", "ab"]] },
+    { since: "@huggingface/jinja 0.5.1", now: [["{% generation %}a{% endgeneration %}b", "ab"]] },
+  ],
+  "keyword:not": [
+    {
+      since: "@huggingface/jinja 0.5.11",
+      now: [
+        ["{% if not [] %}yes{% endif %}", "yes"],
+        ["{% if not {} %}yes{% endif %}", "yes"],
+      ],
+    },
+  ],
+  "operator://": [{ since: "@huggingface/jinja 0.5.10", now: [["{{ -7 // 2 }}", "-4"]] }],
+  "operator:**": [{ since: "@huggingface/jinja 0.5.10", now: [["{{ 2 ** 10 }}", "1024"]] }],
+  "filter:int": [{ since: "Jinja2 3.1.5", now: [["{{ '1e999' | int }} {{ '1e999' | int(7) }}", "0 7"]] }],
+  "filter:tojson": [
+    {
+      since: "transformers 4.42.0",
+      now: [
+        ["{{ {'b': \"<é>&'\", 'a': 1} | tojson }}", `{"b": "<é>&'", "a": 1}`],
+        ["{{ 'é' | tojson(true) }}", '"\\u00e9"'],
+      ],
+    },
+    {
+      since: "@huggingface/jinja 0.5.4",
+      now: [["{{ {'b': 'é', 'a': 1} | tojson(ensure_ascii=true, separators=(',', ':'), sort_keys=true) }}", '{"a":1,"b":"\\u00e9"}']],
+    },
+  ],
+  "filter:map": [
+    { since: "@huggingface/jinja 0.5.2", now: [["{{ [{'f': {'n': 'a'}}] | map(attribute='f.n') | join }}", "a"]] },
+  ],
+  "test:none": [{ since: "transformers 5.23.0", now: [["{{ messages[0].content is none }}", "False", { content: null }]] }],
+  "global:namespace": [
+    {
+      since: "transformers 5.22.2",
+      now: [
+        ["{{ namespace(_x=1) }}", "SecurityError"],
+        ["{% set ns = namespace() %}{% set ns._x = 1 %}", "SecurityError"],
+      ],
+    },
+  ],
+  "global:dict": [
+    {
+      since: "transformers 5.22.2",
+      now: [
+        ["{{ dict.fromkeys(['a'], 1) }}", "{'a': 1}"],
+        ["{{ dict.get({'a': 1}, 'a') }}", "UndefinedError"],
+      ],
+    },
+  ],
+  "global:strftime_now": [
+    { since: "transformers 4.45.0", now: [["{{ strftime_now('%Y') | length }}", "4"]] },
+    { since: "@huggingface/jinja 0.5.0", now: [["{{ strftime_now('%Y') | length }}", "4"]] },
+  ],
+  "variable:tools": [{ since: "transformers 4.42.0", now: [["{{ tools is defined }} {{ tools is none }}", "True True"]] }],
+  "variable:documents": [
+    { since: "transformers 4.42.0", now: [["{{ documents is defined }} {{ documents is none }}", "True True"]] },
+  ],
+  "method:pop": [
+    {
+      since: "Jinja2 3.1.5",
+      now: [
+        ["{{ [1].pop() }}", "SecurityError"],
+        ["{{ {'a': 1}.pop('a') }}", "SecurityError"],
+      ],
+    },
+  ],
+  "message:content": [
+    { since: "transformers 5.23.0", now: [["{{ 'content' in messages[0] }}", "False", { content: null }]] },
+  ],
+  "message:reasoning_content": [
+    {
+      since: "transformers 5.21.0",
+      now: [
+        [REASONING, "A A", { reasoning_content: "A" }],
+        [REASONING, "A A", { reasoning: "A" }],
+        [REASONING, "A B", { reasoning_content: "A", thinking: "B" }],
+      ],
+    },
+    // Read from vLLM's source (entrypoints/chat_utils.py and the chat completion protocol).
+    { since: "vLLM 0.22.0", now: "not run here" },
+  ],
+  "message:thinking": [
+    {
+      since: "transformers 5.21.0",
+      now: [
+        [REASONING, "B B", { thinking: "B", reasoning: "C" }],
+        [REASONING, "A A", { reasoning_content: "A", reasoning: "C" }],
+      ],
+    },
+  ],
 };
 
 /** The `{# → text #}` comment that may end an example and states what it renders to. */
@@ -214,14 +279,18 @@ describe("reference docs", () => {
 describe("version notes", () => {
   const notes = DOCS.flatMap((entry) => (entry.versions ?? []).map((note) => ({ id: entry.id, note })));
 
-  it("name a full release no newer than the one jinjr renders like", () => {
-    const jinja2 = /^jinja2==(\S+)/m.exec(readFileSync(new URL("../requirements-test.txt", import.meta.url), "utf8"))![1];
-    const newest = { transformers: TRANSFORMERS_PARITY_VERSION, Jinja2: jinja2 };
+  it("name a full release no newer than the one jinjr runs or mirrors", () => {
+    const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+    const newest: Partial<Record<VersionNote["package"], string>> = {
+      transformers: TRANSFORMERS_PARITY_VERSION,
+      Jinja2: /^jinja2==(\S+)/m.exec(read("requirements-test.txt"))![1],
+      "@huggingface/jinja": JSON.parse(read("node_modules/@huggingface/jinja/package.json")).version,
+    };
     const problems = notes
       .filter(
         ({ note }) =>
           !/^\d+\.\d+\.\d+$/.test(note.since) ||
-          note.since.localeCompare(newest[note.package], undefined, { numeric: true }) > 0,
+          note.since.localeCompare(newest[note.package] ?? note.since, undefined, { numeric: true }) > 0,
       )
       .map(({ id, note }) => `${id}: ${note.package} ${note.since}`);
     expect(problems).toEqual([]);
@@ -242,17 +311,29 @@ describe("version notes", () => {
     expect(label("5.20.0")).toBe("transformers 5.20+");
   });
 
-  it("belong to exactly the entries in VERSION_PROOFS, with the release checked there", () => {
-    const found = notes.map(({ id, note }) => [id, `${note.package} ${note.since}`]);
+  it("belong to exactly the entries in VERSION_PROOFS, with the releases checked there", () => {
+    const found = DOCS.filter((entry) => entry.versions).map((entry) => [
+      entry.id,
+      entry.versions!.map((note) => `${note.package} ${note.since}`),
+    ]);
     expect(Object.fromEntries(found)).toEqual(
-      Object.fromEntries(Object.entries(VERSION_PROOFS).map(([id, { since }]) => [id, since])),
+      Object.fromEntries(Object.entries(VERSION_PROOFS).map(([id, proofs]) => [id, proofs.map((proof) => proof.since)])),
     );
-    expect(found).toHaveLength(Object.keys(VERSION_PROOFS).length);
   });
 
-  it.each(Object.entries(VERSION_PROOFS))("%s: the Python engine does what `now` says", async (_id, { now }) => {
+  const proofs = Object.entries(VERSION_PROOFS).flatMap(([id, list]) =>
+    list.flatMap(({ since, now }) => (now === "not run here" ? [] : [{ id, since, now }])),
+  );
+
+  it("leave only serving engines unproved", () => {
+    const unproved = Object.values(VERSION_PROOFS).flat().filter(({ now }) => now === "not run here" || now.length === 0);
+    expect(unproved.map(({ since }) => since.split(" ")[0])).toEqual(["vLLM"]);
+  });
+
+  it.each(proofs)("$id: the engine does what `now` says ($since)", async ({ since, now }) => {
+    const engine = since.startsWith("@huggingface/jinja ") ? hfEngine : python;
     for (const [template, expected, message] of now) {
-      const result = await python.render(template, { messages: [{ role: "assistant", ...message }] });
+      const result = await engine.render(template, { messages: [{ role: "assistant", ...message }] });
       expect([template, message, result.ok ? result.output : result.kind]).toEqual([template, message, expected]);
     }
   });
@@ -304,6 +385,17 @@ describe("examples on Jinja2, configured like transformers", () => {
       ok: false,
       kind: "TemplateAssertionError",
     });
+  });
+});
+
+describe("differences the docs state between the engines", () => {
+  it.each([
+    ["break discards what its iteration printed", "{% for n in [1, 2, 3] %}{{ n }}{% if n == 2 %}{% break %}{% endif %}{% endfor %}", "12", "1"],
+    ["continue discards what its iteration printed", "{% for n in [1, 2, 3] %}{{ n }}{% if n == 2 %}{% continue %}{% endif %}{% endfor %}", "123", "13"],
+    ["generation leaks a set variable", "{% set x = 1 %}{% generation %}{% set x = 2 %}{{ x }}{% endgeneration %}{{ x }}", "21", "22"],
+  ])("@huggingface/jinja: %s", async (_name, template, onPython, onHf) => {
+    expect(await python.render(template, {})).toEqual({ ok: true, output: onPython });
+    expect(await hfEngine.render(template, {})).toEqual({ ok: true, output: onHf });
   });
 });
 

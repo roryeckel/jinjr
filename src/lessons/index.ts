@@ -503,11 +503,11 @@ const tools: Lesson = {
   id: "tools",
   title: "Tools",
   summary: "Show the model its tools as JSON, and format tool calls and tool results.",
-  body: `Tool calling lets a model ask the application to run a function. It brings three new things into the template's input. \`tools\` is a list of the functions the model may call, each described by a JSON schema; when the caller passes no tools it is \`None\`, so \`{% if tools %}\` is the usual test. An assistant message may have \`tool_calls\`, a list of the calls the model made. And a message with the role \`tool\` holds the result of one call.
+  body: `Tool calling lets a model ask the application to run a function. It brings three new things into the template's input. \`tools\` is a list of the functions the model may call, each described by a JSON schema; when the caller passes no tools it is \`None\` (undefined before transformers 4.42), so \`{% if tools %}\` is the usual test. An assistant message may have \`tool_calls\`, a list of the calls the model made. And a message with the role \`tool\` holds the result of one call.
 
-The model has to be shown the tool definitions as text, and the usual choice is JSON. The \`tojson\` filter converts a value to a JSON string. A filter is a function applied with a pipe: \`{{ tool | tojson }}\`. transformers replaces Jinja's built-in \`tojson\` with its own. Its version does not escape HTML characters (the built-in one turns \`<\`, \`>\`, \`&\` and \`'\` into escapes such as \`\\u003c\`), it keeps non-ASCII characters as they are, and it accepts \`indent\`, as in \`{{ tools | tojson(indent=2) }}\`. You can see the first two points in this exercise's target, where \`&\` and \`°\` appear unchanged.
+The model has to be shown the tool definitions as text, and the usual choice is JSON. The \`tojson\` filter converts a value to a JSON string. A filter is a function applied with a pipe: \`{{ tool | tojson }}\`. transformers (4.42 and later) replaces Jinja's built-in \`tojson\` with its own. Its version does not escape HTML characters (the built-in one turns \`<\`, \`>\`, \`&\` and \`'\` into escapes such as \`\\u003c\`), it keeps non-ASCII characters as they are, and it accepts \`indent\`, as in \`{{ tools | tojson(indent=2) }}\`. You can see the first two points in this exercise's target, where \`&\` and \`°\` appear unchanged.
 
-Each entry of \`tool_calls\` has the shape \`{"type": "function", "function": {"name": ..., "arguments": {...}}}\`. In transformers, \`arguments\` is a dictionary, not a JSON string as in the OpenAI API, so the template passes it through \`tojson\` as well:
+Each entry of \`tool_calls\` has the shape \`{"type": "function", "function": {"name": ..., "arguments": {...}}}\`. transformers expects \`arguments\` to be a dictionary, not a JSON string as in the OpenAI API, so the template passes it through \`tojson\` as well:
 
 \`\`\`jinja
 {%- if message.tool_calls %}
@@ -850,7 +850,7 @@ Inside the template there are two ways to write something once: put it before th
 {%- endfor %}
 \`\`\`
 
-The second topic is the generation mask. When fine-tuning, you often want the loss computed only on the tokens the assistant wrote, not on system and user text. transformers adds a tag for this that standard Jinja does not have: \`{% generation %}\` ... \`{% endgeneration %}\`. It does not change the rendered text. It marks which parts of the output are assistant text, and \`apply_chat_template(..., return_dict=True, return_assistant_tokens_mask=True)\` then returns \`assistant_masks\`, with 1 for tokens inside the marked parts and 0 everywhere else.
+The second topic is the generation mask. When fine-tuning, you often want the loss computed only on the tokens the assistant wrote, not on system and user text. transformers (4.43 and later) adds a tag for this that standard Jinja does not have: \`{% generation %}\` ... \`{% endgeneration %}\`. It does not change the rendered text. It marks which parts of the output are assistant text, and \`apply_chat_template(..., return_dict=True, return_assistant_tokens_mask=True)\` then returns \`assistant_masks\`, with 1 for tokens inside the marked parts and 0 everywhere else.
 
 \`\`\`jinja
 {{- '<|start_header_id|>assistant<|end_header_id|>\\n\\n' }}
