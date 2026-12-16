@@ -186,6 +186,8 @@ button:disabled {
   color: var(--ink);
   font-family: var(--font-sans);
 }
+/* CodeMirror shortens a tooltip that does not fit above or below its word. */
+.cm-editor .cm-tooltip-hover { overflow-y: auto; overscroll-behavior: contain; }
 .j-delim { color: var(--syn-delim); }
 .j-stmt { color: var(--syn-stmt); font-weight: 600; }
 .j-kw { color: var(--syn-kw); }
@@ -225,6 +227,9 @@ button:disabled {
 .j-tip-cat { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--faint); }
 .j-tip-inline, .inline-code { font-family: var(--font-mono); font-size: 0.94em; padding: 0 3px; border-radius: 4px; background: var(--sunken); color: var(--ink); }
 .j-tip-detail { margin-top: 4px; color: var(--muted); }
+.j-tip-version { margin-top: 6px; padding-left: 8px; border-left: 2px solid var(--line); color: var(--muted); }
+.j-tip-since { font-size: 10.5px; font-weight: 600; color: var(--ink); }
+.j-tip-before { margin-top: 2px; }
 .j-tip-code {
   margin-top: 6px;
   padding: 5px 7px;

@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { DOCS, DOC_SECTIONS, type DocCategory, type DocEntry } from "../src/core/explain/docs";
-import type { RenderContext, RenderResult } from "../src/engines/types";
+import { readFileSync } from "node:fs";
+import { DOCS, DOC_SECTIONS, versionLabel, type DocCategory, type DocEntry } from "../src/core/explain/docs";
+import { TRANSFORMERS_PARITY_VERSION, type RenderContext, type RenderResult } from "../src/engines/types";
 import { createPythonEngine, hfEngine } from "./helpers/engines";
 
 const python = createPythonEngine();
@@ -88,6 +89,59 @@ const HF_PROBES: Record<string, string> = {
   "statement:do": "{% do [] %}",
 };
 
+const REASONING = "{{ messages[0].reasoning_content }} {{ messages[0].thinking }}";
+
+/**
+ * Every entry with a version note: the release it names, checked by running releases on
+ * both sides of it, and templates that show the `now` side. Each is [template, output or
+ * error kind, fields of the one message].
+ */
+const VERSION_PROOFS: Record<string, { since: string; now: [string, string, object?][] }> = {
+  "message:reasoning_content": {
+    since: "transformers 5.21.0",
+    now: [
+      [REASONING, "A A", { reasoning_content: "A" }],
+      [REASONING, "A A", { reasoning: "A" }],
+      [REASONING, "A B", { reasoning_content: "A", thinking: "B" }],
+    ],
+  },
+  "message:thinking": {
+    since: "transformers 5.21.0",
+    now: [
+      [REASONING, "B B", { thinking: "B", reasoning: "C" }],
+      [REASONING, "A A", { reasoning_content: "A", reasoning: "C" }],
+      [REASONING, "A A", { thinking: null, reasoning: "A" }],
+    ],
+  },
+  "message:content": { since: "transformers 5.23.0", now: [["{{ 'content' in messages[0] }}", "False", { content: null }]] },
+  "test:none": { since: "transformers 5.23.0", now: [["{{ messages[0].content is none }}", "False", { content: null }]] },
+  "global:namespace": {
+    since: "transformers 5.22.2",
+    now: [
+      ["{{ namespace(_x=1) }}", "SecurityError"],
+      ["{% set ns = namespace() %}{% set ns._x = 1 %}", "SecurityError"],
+    ],
+  },
+  "global:dict": {
+    since: "transformers 5.22.2",
+    now: [
+      ["{{ dict.fromkeys(['a'], 1) }}", "{'a': 1}"],
+      ["{{ dict.get({'a': 1}, 'a') }}", "UndefinedError"],
+    ],
+  },
+  "method:pop": {
+    since: "Jinja2 3.1.5",
+    now: [
+      ["{{ [1].pop() }}", "SecurityError"],
+      ["{{ {'a': 1}.pop('a') }}", "SecurityError"],
+    ],
+  },
+  "filter:int": {
+    since: "Jinja2 3.1.5",
+    now: [["{{ '1e999' | int }} {{ '1e999' | int(7) }}", "0 7"]],
+  },
+};
+
 /** The `{# → text #}` comment that may end an example and states what it renders to. */
 const EXPECTED_OUTPUT = /\{# → ([\s\S]*?) #\}\s*$/;
 
@@ -157,6 +211,53 @@ describe("reference docs", () => {
   });
 });
 
+describe("version notes", () => {
+  const notes = DOCS.flatMap((entry) => (entry.versions ?? []).map((note) => ({ id: entry.id, note })));
+
+  it("name a full release no newer than the one jinjr renders like", () => {
+    const jinja2 = /^jinja2==(\S+)/m.exec(readFileSync(new URL("../requirements-test.txt", import.meta.url), "utf8"))![1];
+    const newest = { transformers: TRANSFORMERS_PARITY_VERSION, Jinja2: jinja2 };
+    const problems = notes
+      .filter(
+        ({ note }) =>
+          !/^\d+\.\d+\.\d+$/.test(note.since) ||
+          note.since.localeCompare(newest[note.package], undefined, { numeric: true }) > 0,
+      )
+      .map(({ id, note }) => `${id}: ${note.package} ${note.since}`);
+    expect(problems).toEqual([]);
+    expect(notes.length).toBeGreaterThan(0);
+  });
+
+  it("say in short sentences what happens now and what happened before", () => {
+    const problems = notes
+      .filter(({ note }) => [note.now, note.before].some((text) => !/^\S.*\.$/.test(text) || text.length > 240))
+      .map(({ id }) => id);
+    expect(problems).toEqual([]);
+  });
+
+  it("shorten a version only when it ends in .0", () => {
+    const label = (since: string) => versionLabel({ package: "transformers", since, now: "", before: "" });
+    expect(label("5.21.0")).toBe("transformers 5.21+");
+    expect(label("5.22.2")).toBe("transformers 5.22.2+");
+    expect(label("5.20.0")).toBe("transformers 5.20+");
+  });
+
+  it("belong to exactly the entries in VERSION_PROOFS, with the release checked there", () => {
+    const found = notes.map(({ id, note }) => [id, `${note.package} ${note.since}`]);
+    expect(Object.fromEntries(found)).toEqual(
+      Object.fromEntries(Object.entries(VERSION_PROOFS).map(([id, { since }]) => [id, since])),
+    );
+    expect(found).toHaveLength(Object.keys(VERSION_PROOFS).length);
+  });
+
+  it.each(Object.entries(VERSION_PROOFS))("%s: the Python engine does what `now` says", async (_id, { now }) => {
+    for (const [template, expected, message] of now) {
+      const result = await python.render(template, { messages: [{ role: "assistant", ...message }] });
+      expect([template, message, result.ok ? result.output : result.kind]).toEqual([template, message, expected]);
+    }
+  });
+});
+
 describe("examples on Jinja2, configured like transformers", () => {
   it("render without error, apart from the deliberate sandbox and raise_exception demos", async () => {
     const problems: string[] = [];
@@ -183,6 +284,13 @@ describe("examples on Jinja2, configured like transformers", () => {
     }
     expect(problems).toEqual([]);
     expect(checked).toBeGreaterThan(100);
+  });
+
+  it("the content example prints nothing for a message without content", async () => {
+    const { example } = DOCS.find((entry) => entry.id === "message:content")!;
+    for (const content of [null, "", []]) {
+      expect(await python.render(example!, { messages: [{ role: "assistant", content }] })).toEqual({ ok: true, output: "" });
+    }
   });
 
   it("rejects what the docs say transformers rejects", async () => {

@@ -22,6 +22,24 @@ export type DocCategory =
   | "method" // Python methods commonly called in chat templates
   | "message"; // conventional message, content-part and tool-call fields
 
+/**
+ * Behaviour that is only true from some release on. A serving engine pins its own
+ * versions, so a reader may well be on an older one. Keep such a sentence out of
+ * `detail`, and check both sides against the real releases before adding a note.
+ */
+export interface VersionNote {
+  package: "transformers" | "Jinja2";
+  /** The first release that behaves this way, in full: "5.21.0". */
+  since: string;
+  /** What happens from that release on. */
+  now: string;
+  /** What older versions do instead. */
+  before: string;
+}
+
+/** A note's versions as a short label, e.g. "transformers 5.21+" or "Jinja2 3.1.5+". */
+export const versionLabel = (note: VersionNote): string => `${note.package} ${note.since.replace(/\.0$/, "")}+`;
+
 export interface DocEntry {
   /** `${category}:${name}`, unique. */
   id: string;
@@ -34,6 +52,8 @@ export interface DocEntry {
   summary: string;
   /** Up to three more sentences: behaviour worth knowing in chat templates, common mistakes. */
   detail?: string;
+  /** Behaviour that depends on the version of transformers or Jinja2. */
+  versions?: VersionNote[];
   /**
    * A short Jinja snippet. When it ends with a `{# → text #}` comment, `text` is what the
    * snippet renders to on Jinja2 (ignoring leading and trailing whitespace).
@@ -471,7 +491,7 @@ const OPERATORS: DocEntry[] = [
   operator("+", {
     summary: "Adds two numbers, or concatenates two strings or two lists.",
     detail:
-      "Both sides must be of the same kind: `'a' + 1` raises a TypeError, and adding `none` or an undefined value fails too, which is how a message without `content` often breaks a template. Use `~` to build a string from mixed values. Since lists cannot be modified in the sandbox, `items + [item]` is the way to append.",
+      "Both sides must be of the same kind: `'a' + 1` raises a TypeError, and adding `none` or an undefined value fails too, which is how a message without `content` often breaks a template. Use `~` to build a string from mixed values. The sandbox blocks `items.append(item)`, so `items + [item]` is the way to append.",
     example: "{{ 1 + 2 }} {{ 'a' + 'b' }} {{ [1] + [2] }} {# → 3 ab [1, 2] #}",
   }),
   operator("-", {
@@ -567,13 +587,21 @@ const FILTERS: DocEntry[] = [
     signature: "int(default=0, base=10)",
     summary: "Converts a value to an integer, giving a default of 0 when that is not possible.",
     detail:
-      "It never raises: text that is not a number gives `default`. Floats and float-like strings are cut off towards zero, so `'3.7' | int` is 3.",
+      "Text that is not a number gives `default`, and so does `none`, but an undefined value raises an error. Floats and float-like strings are cut off towards zero, so `'3.7' | int` is 3.",
+    versions: [
+      {
+        package: "Jinja2",
+        since: "3.1.5",
+        now: "Float-like text that is too large for a float, such as `'1e999'`, gives `default`.",
+        before: "Such text raises an `OverflowError`.",
+      },
+    ],
     example: "{{ '42' | int + 1 }} {{ 'abc' | int }} {{ 3.9 | int }} {# → 43 0 3 #}",
   }),
   filter("float", {
     signature: "float(default=0.0)",
     summary: "Converts a value to a floating-point number, giving a default of 0.0 when that is not possible.",
-    detail: "It never raises: text that is not a number gives `default`.",
+    detail: "Text that is not a number gives `default`, and so does `none`, but an undefined value raises an error.",
     example: "{{ '1.5' | float }} {{ 'abc' | float }} {# → 1.5 0.0 #}",
   }),
   filter("default", {
@@ -888,7 +916,15 @@ const TESTS: DocEntry[] = [
   test("none", {
     summary: "True when the value is none, which is what a JSON null becomes.",
     detail:
-      "It is false for an undefined variable or a missing key, which is a different state. transformers removes message keys whose value is None before rendering, so `message.content is none` is false for a message sent with `content: null`; use `{% if message.content %}` for message fields. `tools is none` does work, because `tools` is passed as none when absent.",
+      "It is false for an undefined variable or a missing key, which is a different state. For message fields use `{% if message.content %}`, which is safe for both. `tools is none` does work, because `tools` is passed as none when absent.",
+    versions: [
+      {
+        package: "transformers",
+        since: "5.23.0",
+        now: "Message keys whose value is None are removed before rendering, so `message.content is none` is false for a message sent with `content: null`.",
+        before: "The key is kept, so `message.content is none` is true for that message.",
+      },
+    ],
     example: "{{ none is none }} {{ missing is none }} {{ '' is none }} {# → True False False #}",
   }),
   test("string", {
@@ -1086,7 +1122,15 @@ const GLOBALS: DocEntry[] = [
     signature: "namespace(name=value, ...)",
     summary: "Creates an object whose attributes can be reassigned with `{% set ns.name = value %}`.",
     detail:
-      "It exists because `{% set %}` inside a `for` loop does not leak out: the loop body is its own scope and the assignment is forgotten on the next iteration. Attributes of a namespace created outside the loop keep their value, which is why templates track flags and counters as `ns.x`. transformers rejects attribute names that start with an underscore.",
+      "It exists because `{% set %}` inside a `for` loop does not leak out: the loop body is its own scope and the assignment is forgotten on the next iteration. Attributes of a namespace created outside the loop keep their value, which is why templates track flags and counters as `ns.x`.",
+    versions: [
+      {
+        package: "transformers",
+        since: "5.22.2",
+        now: "Setting an attribute whose name starts with an underscore, such as `ns._x`, raises a `SecurityError`.",
+        before: "Setting `ns._x` raises no error, but reading it back gives an undefined value.",
+      },
+    ],
     example:
       "{% set ns = namespace(count=0) %}\n{% for n in [1, 2, 3] %}{% set ns.count = ns.count + n %}{% endfor %}\n{{ ns.count }} {# → 6 #}",
   }),
@@ -1094,7 +1138,15 @@ const GLOBALS: DocEntry[] = [
     signature: "dict(mapping=None, **items)",
     summary: "Builds a dict from keyword arguments, or copies a dict and adds keys to the copy.",
     detail:
-      "Dicts cannot be modified in the sandbox, so `dict(old, key=value)` is the way to get an updated copy. In transformers it is a restricted stand-in for Python's `dict` that supports only this call and `dict.fromkeys(keys, value)`. A literal such as `{'role': 'user'}` is the more common spelling.",
+      "Dicts cannot be modified in the sandbox, so `dict(old, key=value)` is the way to get an updated copy. A literal such as `{'role': 'user'}` is the more common spelling.",
+    versions: [
+      {
+        package: "transformers",
+        since: "5.22.2",
+        now: "It is a restricted stand-in for Python's `dict` that supports only this call and `dict.fromkeys(keys, value)`.",
+        before: "It is Python's own `dict`, so a call such as `dict.get(message, 'name')` works too.",
+      },
+    ],
     example: "{{ dict({'role': 'user'}, content='Hi') | tojson }} {# → {\"role\": \"user\", \"content\": \"Hi\"} #}",
     hf: false,
   }),
@@ -1465,15 +1517,23 @@ const METHODS: DocEntry[] = [
     signature: "list.append(item)",
     summary: "Python's way of adding an item to a list in place, which chat templates are not allowed to use.",
     detail:
-      "transformers renders in an `ImmutableSandboxedEnvironment`, where every method that modifies a list or dict raises a `SecurityError`. Build a new list instead and keep it in a namespace: `{% set ns.items = ns.items + [item] %}`.",
+      "transformers renders in an `ImmutableSandboxedEnvironment`, where it raises a `SecurityError`. Build a new list instead and keep it in a namespace: `{% set ns.items = ns.items + [item] %}`.",
     example: "{% set items = [] %}{{ items.append('x') }}",
     hf: false,
   }),
   method("pop", {
     signature: "list.pop(index=-1) or dict.pop(key)",
-    summary: "Python's way of removing and returning an item in place, which chat templates are not allowed to use.",
+    summary: "Python's way of removing an item in place and returning it.",
     detail:
-      "The immutable sandbox that transformers uses raises a `SecurityError` for it. Read the item with `items[-1]` and keep the rest with a slice such as `items[:-1]`.",
+      "Read the item with `items[-1]` and keep the rest with a slice such as `items[:-1]`.",
+    versions: [
+      {
+        package: "Jinja2",
+        since: "3.1.5",
+        now: "The immutable sandbox that transformers uses raises a `SecurityError` for `pop` on a list as well as on a dict.",
+        before: "Only `pop` on a dict raises it; on a list it works and removes the item. transformers accepts these Jinja2 versions up to 5.22.1.",
+      },
+    ],
     example: "{% set items = ['a', 'b'] %}{{ items.pop() }}",
     hf: false,
   }),
@@ -1497,8 +1557,17 @@ const MESSAGE_FIELDS: DocEntry[] = [
   message("content", {
     summary: "The body of the message: a string, or a list of typed parts such as `{'type': 'text', 'text': '...'}`.",
     detail:
-      "Templates written for text often assume a string and break on the list form, so robust ones check `message.content is string` first. An assistant message that only makes tool calls may have empty content or none at all; transformers removes keys whose value is None before rendering, so guard with `{% if message.content %}` before concatenating.",
-    example: "{{ messages[0].content if messages[0].content is string else messages[0].content[0].text }}",
+      "Templates written for text often assume a string and break on the list form, so robust ones check `message.content is string` first. An assistant message that only makes tool calls may have empty content or none at all, so guard with `{% if message.content %}` before concatenating.",
+    versions: [
+      {
+        package: "transformers",
+        since: "5.23.0",
+        now: "Message keys whose value is None are removed before rendering, so a message sent with `content: null` has no `content` key.",
+        before: "The template receives the None, and printing it writes the text `None` into the prompt.",
+      },
+    ],
+    example:
+      "{% if messages[0].content %}\n    {{- messages[0].content if messages[0].content is string else messages[0].content[0].text }}\n{%- endif %}",
   }),
   message("tool_calls", {
     summary: "On an assistant message, the list of tool calls the model made.",
@@ -1519,13 +1588,29 @@ const MESSAGE_FIELDS: DocEntry[] = [
   message("reasoning_content", {
     summary: "On an assistant message, the model's reasoning text, kept apart from the final answer.",
     detail:
-      "Templates for reasoning models wrap it in their thinking tags, such as `<think>...</think>`, in front of `content`, often only for the turns after the last user message. Before rendering, transformers copies a message's reasoning to both `reasoning_content` and `thinking`, whichever of `reasoning_content`, `thinking` or `reasoning` the caller used.",
+      "Templates for reasoning models wrap it in their thinking tags, such as `<think>...</think>`, in front of `content`, often only for the turns after the last user message.",
+    versions: [
+      {
+        package: "transformers",
+        since: "5.21.0",
+        now: "Before rendering, the first of `reasoning_content`, `thinking` and `reasoning` that has a value is copied to `reasoning_content`, and to `thinking` if the message has none of its own.",
+        before: "Messages are passed unchanged, so a template that reads `reasoning_content` sees nothing when the caller sent `reasoning` or `thinking`.",
+      },
+    ],
     example: "{% if messages[2].reasoning_content %}<think>{{ messages[2].reasoning_content }}</think>{% endif %}",
   }),
   message("thinking", {
     summary: "On an assistant message, the model's reasoning text under the name that some templates read.",
     detail:
-      "The gpt-oss template reads `message.thinking`, where most others read `message.reasoning_content`. transformers fills in both before rendering, whichever of `reasoning_content`, `thinking` or `reasoning` the caller used.",
+      "The gpt-oss template reads `message.thinking`, where most others read `message.reasoning_content`.",
+    versions: [
+      {
+        package: "transformers",
+        since: "5.21.0",
+        now: "When a message has no `thinking` of its own, it is filled in before rendering from `reasoning_content` or, failing that, `reasoning`.",
+        before: "Messages are passed unchanged, so a template that reads `thinking` sees nothing when the caller sent `reasoning_content` or `reasoning`.",
+      },
+    ],
     example: "{% if messages[2].thinking %}<think>{{ messages[2].thinking }}</think>{% endif %}",
   }),
   message("type", {
@@ -1639,6 +1724,6 @@ export const DOC_SECTIONS: { category: DocCategory; title: string; intro: string
   {
     category: "method",
     title: "Python methods",
-    intro: "Methods of Python strings, dicts and lists that templates call directly; the ones that modify data are blocked by the sandbox.",
+    intro: "Methods of Python strings, dicts and lists that templates call directly; the sandbox blocks ones that modify data, such as `append`.",
   },
 ];
