@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
+import { compareRenders, exampleContexts, readDifference, sourceDiff } from "../src/core/compare";
 import { judge, SAMPLE_DOCUMENT, SAMPLE_TOOL_CALL, SCENARIOS, WEATHER_TOOL } from "../src/core/analyze/scenarios";
 import { ALWAYS_PASSED, unsetControls } from "../src/core/analyze/variables";
 import { inputsForTemplate, nextToolMessage } from "../src/core/examples";
@@ -303,6 +304,48 @@ describe.skipIf(corpus.length === 0)("real chat templates", () => {
       }
       expect(problems).toEqual([]);
       expect(defaulting.size).toBeGreaterThan(15);
+    });
+
+    it("tell Nemotron 3 Ultra's template from Nano's, whose source is nearly the same", async () => {
+      const ultra = named("nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16/default").template;
+      const nano = named("nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16/default").template;
+      const reads = async (template: string) => (await python.variables(template)).variables ?? [];
+      const ws = { ...defaultWorkspace(), vars: { medium_effort: true } };
+      expect(readDifference(await reads(ultra), await reads(nano), ws)).toEqual([[{ name: "medium_effort", set: true }], []]);
+      const changed = sourceDiff(ultra, nano, { ignoreComments: true }).flatMap((hunk) => (hunk.kind === "change" ? [hunk] : []));
+      const lines = (parts: { value: string }[]) => parts.map((part) => part.value).join("").split("\n").filter(Boolean).length;
+      expect(changed.length).toBeGreaterThan(0);
+      expect(Math.max(...[changed.flatMap((h) => h.removed), changed.flatMap((h) => h.added)].map(lines))).toBeLessThan(20);
+    });
+
+    it("tell Ultra's prompts from Nano's only in some of the example conversations", async () => {
+      const ultra = named("nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16/default");
+      const nano = named("nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16/default");
+      const outcomes: Record<string, string> = {};
+      for (const scenario of SCENARIOS) {
+        const [a, b] = exampleContexts(scenario, ultra.tokens, ["default", "default"], { specialTokens: nano.tokens });
+        outcomes[scenario.id] = compareRenders(await python.render(ultra.template, a), await python.render(nano.template, b));
+      }
+      // An earlier turn's reasoning is dropped by both, but Nano keeps the line break after </think>.
+      expect(outcomes).toMatchObject({ reasoning: "differ", multi_turn: "same", single: "same" });
+    });
+
+    it("render the example conversations with a tool_use template on either side, given the sample it reads", async () => {
+      const id = "NousResearch/Hermes-3-Llama-3.1-8B";
+      const [own, tools] = ["default", "tool_use"].map((name) => named(`${id}/${name}`));
+      const failing = async (first: typeof own, second: typeof own, names: [string, string]) => {
+        const ids: string[] = [];
+        for (const scenario of SCENARIOS) {
+          const [a, b] = exampleContexts(scenario, own.tokens, names);
+          const outcome = compareRenders(await python.render(first.template, a), await python.render(second.template, b));
+          if (outcome.includes("fail")) ids.push(`${scenario.id}: ${outcome}`);
+        }
+        return ids;
+      };
+      // Neither takes content as parts; nothing else may fail, for want of tools least of all.
+      expect(await failing(own, tools, ["default", "tool_use"])).toEqual(["multimodal: both fail"]);
+      expect(await failing(tools, own, ["tool_use", "default"])).toEqual(["multimodal: both fail"]);
+      expect(await failing({ ...tools, template: `${tools.template} ` }, tools, ["tool_use", "tool_use"])).toEqual(["multimodal: both fail"]);
     });
 
     it("have the defaults the template gives them", async () => {

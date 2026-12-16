@@ -126,6 +126,23 @@ export function sampleFor(name: string, ws: Conversation): { patch: Partial<Conv
   return { patch: { [need.field]: [need.sample] }, what: need.what, field: need.field };
 }
 
+/**
+ * The samples that templates rendered side by side need added, each with the
+ * name of the first template that reads it. Every template then gets them all,
+ * so none fails, or differs, only for want of an input.
+ */
+export function samplesFor(names: readonly (string | undefined)[], ws: Conversation): (NonNullable<ReturnType<typeof sampleFor>> & { name: string })[] {
+  const samples = names.flatMap((name) => {
+    const sample = name === undefined ? null : sampleFor(name, ws);
+    return sample ? [{ ...sample, name: name! }] : [];
+  });
+  return samples.filter((sample, i) => samples.findIndex((other) => other.field === sample.field) === i);
+}
+
+/** A conversation with those samples added. */
+export const withSamples = <T extends Conversation>(names: readonly (string | undefined)[], ws: T): T =>
+  Object.assign({ ...ws }, ...samplesFor(names, ws).map((sample) => sample.patch));
+
 /** What the named template needs added to this conversation, or null when it needs nothing. */
 function fitFor(name: string, ws: Conversation): { patch: Partial<Conversation>; note: string } | null {
   const sample = sampleFor(name, ws);

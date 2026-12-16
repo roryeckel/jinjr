@@ -7,10 +7,24 @@ import { analyze, type Analysis, type TracedRender } from "../core/trace";
 import { defaultWorkspace, fromShared, templateTitle, toSaved, workspaceFromBundle, type SharedWorkspace, type Workspace } from "../core/workspace";
 import type { EngineStatus } from "../engines/pool";
 import type { EngineId, RenderResult, TemplateDefault } from "../engines/types";
+import type { LoadedTokenizer } from "../tokenizer/tokenize";
 
 export type SideTab = "explain" | "trace" | "matrix" | "lints" | "diff" | "tokens" | "run";
 export type LeftTab = "library" | "learn" | "reference";
-export type DialogId = "import" | "builder" | "settings";
+export type DialogId = "import" | "compare" | "builder" | "settings";
+export type DiffMode = "engines" | "generation" | "prefix" | "template";
+
+/** What the Diff tab shows; kept here so it is still there after a look at another tab. */
+export interface DiffView {
+  mode: DiffMode;
+  /** One of this model's own templates to compare with, by name; null for the compared model, or the first one when there is none. */
+  sibling: string | null;
+  /** Which parts of the template comparison are unfolded: what the templates write, for the examples too, and their own text. */
+  outputOpen: boolean;
+  examplesOpen: boolean;
+  sourceOpen: boolean;
+  ignoreComments: boolean;
+}
 export type EnginePref = "auto" | EngineId;
 export type Theme = "system" | "light" | "dark";
 
@@ -56,6 +70,9 @@ interface State extends Settings {
   lintRange: [number, number] | null;
   /** Token count the Tokens tab last computed, with the output it was computed for. */
   tokenCount: { repo: string; count: number; output: string } | null;
+  /** The tokenizer loaded in the Tokens tab. Opening a model with another one, or another revision, unloads it. */
+  tokenizer: LoadedTokenizer | null;
+  diff: DiffView;
 
   hover: Focus | null;
   pinned: Focus | null;
@@ -106,6 +123,7 @@ interface State extends Settings {
   openBundle(bundle: TemplateBundle): void;
   set(patch: Partial<State>): void;
   setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void;
+  setDiff(patch: Partial<DiffView>): void;
   notify(message: string): void;
 }
 
@@ -136,11 +154,16 @@ function readJson<T>(key: string): T | null {
   }
 }
 
-function initialWorkspace(): { ws: Workspace; savedId: string | null; templateSwitch: InputsChange | null } {
+/** The repo whose tokenizer a workspace uses. */
+export const tokenizerRepoOf = (ws: Workspace) => ws.tokenizer.repo ?? ws.source?.repo;
+/** Says when two workspaces use the same tokenizer: the same repo at the same revision. */
+export const tokenizerKey = (ws: Workspace) => JSON.stringify([tokenizerRepoOf(ws), ws.source?.revision]);
+
+function initialWorkspace(): { ws: Workspace; savedId: string | null; templateSwitch: InputsChange | null; fromLink?: boolean } {
   const shared = decodeShare<SharedWorkspace>(location.hash);
   if (shared) {
     history.replaceState(null, "", location.pathname + location.search);
-    return { ws: fromShared(shared), savedId: null, templateSwitch: null };
+    return { ws: fromShared(shared, { fromLink: true }), savedId: null, templateSwitch: null, fromLink: true };
   }
   const stored = readJson<SharedWorkspace>(WS_KEY);
   const savedId = readJson<unknown>(SAVED_ID_KEY);
@@ -153,7 +176,9 @@ function initialWorkspace(): { ws: Workspace; savedId: string | null; templateSw
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
 export const useStore = create<State>((set, get) => {
-  const { ws, savedId, templateSwitch } = initialWorkspace();
+  const { ws, savedId, templateSwitch, fromLink } = initialWorkspace();
+  // A link that holds a comparison opens on it: nothing else on the page says it is there.
+  const showCompare = fromLink === true && ws.compare !== null;
   return {
     ...DEFAULT_SETTINGS,
     ...(readJson<Partial<Settings>>(SETTINGS_KEY) ?? {}),
@@ -170,10 +195,12 @@ export const useStore = create<State>((set, get) => {
     engineStatus: { jinja2: { state: "loading" }, hf: { state: "loading" } },
     lintRange: null,
     tokenCount: null,
+    tokenizer: null,
+    diff: { mode: showCompare ? "template" : "engines", sibling: null, outputOpen: true, examplesOpen: true, sourceOpen: true, ignoreComments: false },
     hover: null,
     pinned: null,
     step: null,
-    sideTab: "explain",
+    sideTab: showCompare ? "diff" : "explain",
     leftTab: null,
     dialog: null,
     toast: null,
@@ -194,7 +221,8 @@ export const useStore = create<State>((set, get) => {
     },
     replaceWs: (next, options) =>
       set((state) => ({
-        ws: next,
+        // A lesson sets the conversation aside, not what is compared with: that stays when one starts and, as it is by then, when it ends.
+        ws: options?.lesson || next === state.lessonBackup ? { ...next, compare: state.ws.compare } : next,
         // Loading a model keeps the conversation; a lesson sets the user's aside and gives it back.
         // Anything else loaded during a lesson keeps the lesson's conversation, which no switch set.
         ...(options?.lesson || next === state.lessonBackup || (!state.lessonId && !conversationChanged(state.ws, next))
@@ -212,6 +240,7 @@ export const useStore = create<State>((set, get) => {
         stringArguments: null,
         lintRange: null,
         tokenCount: null,
+        ...(tokenizerKey(next) === tokenizerKey(state.ws) ? {} : { tokenizer: null }),
         ...(options?.lesson ? {} : { lessonId: null, lessonBackup: null, savedId: options?.savedId ?? null }),
       })),
     switchTemplate: (name) => {
@@ -258,6 +287,7 @@ export const useStore = create<State>((set, get) => {
         JSON.stringify({ theme, enginePref, showWhitespace, showTurns, hfToken, openRouterKey }),
       );
     },
+    setDiff: (patch) => set((state) => ({ diff: { ...state.diff, ...patch } })),
     notify: (message) => {
       clearTimeout(toastTimer);
       set({ toast: message });

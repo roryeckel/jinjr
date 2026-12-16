@@ -245,6 +245,9 @@ test("a model's named templates keep their edits, survive a reload, and explain 
   await pane(page, "Inputs").getByRole("tab", { name: /^Tools/ }).click();
   await pane(page, "Inputs").getByText("Pass tools").click();
   await expect(page.getByRole("alert")).toContainText("no tools are passed");
+  // Compared with default, which reads none, both still get the sample this one needs.
+  await expect(page.getByTestId("diff-sample-note")).toContainText("“tool_use” template reads them");
+  await expect(tools.getByTestId("output-diff").locator(".diff-del", { hasText: "get_weather" })).not.toHaveCount(0);
   await page.getByRole("tab", { name: "Explain" }).click();
   await expect(page.locator("section", { hasText: /^Reads/ }).getByTitle(/^Passed as None/)).toHaveText("tools");
   await page.getByRole("alert").getByRole("button", { name: "Pass a sample tool" }).click();
@@ -286,12 +289,210 @@ test("an edited template can be compared with itself before the edits", async ({
   await mockModel(page, "acme/one-chat", LOOP);
   await importModel(page, "acme/one-chat");
   await page.getByRole("tab", { name: "Diff" }).click();
-  await expect(page.getByRole("button", { name: "Other template" })).toHaveCount(0);
-  await setTemplate(page, `${LOOP}!`);
   await page.getByRole("button", { name: "Other template" }).click();
   const tools = pane(page, "Tools");
+  await expect(tools).toContainText("Compare this template with another model's");
+  await setTemplate(page, `${LOOP}!`);
   await expect(tools).toContainText("“default (before your edits)” template");
   await expect(tools.locator(".diff-del", { hasText: "!" })).toHaveCount(1);
+});
+
+/** Opens the Diff tab's dialog for choosing a template to compare with. */
+async function openCompare(page: Page) {
+  await page.getByRole("tab", { name: "Diff" }).click();
+  await page.getByRole("button", { name: "Other template" }).click();
+  await page.getByRole("button", { name: "Compare with…" }).click();
+  return page.getByRole("dialog", { name: "Compare with another template" });
+}
+
+test("the inputs are compared under another model's template, which a share link names and loads on a click", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const ultra = "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16";
+  const nano = "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16";
+  const body = "{% for m in messages %}<{{ m.role }}>{{ m.content }}{% endfor %}";
+  await mockModel(page, ultra, `{# Ultra #}\n${body}\n{% if medium_effort %}[effort]{% endif %}\nend`);
+  await mockModel(page, nano, `${body}\n{# Nano #}\nend`);
+  await importModel(page, ultra);
+  await page.getByRole("tab", { name: "Variables" }).click();
+  const effort = pane(page, "Inputs").locator("div.rounded-lg", { has: page.locator("code", { hasText: /^medium_effort$/ }) });
+  await effort.getByRole("button", { name: "true", exact: true }).click();
+  await expect(output(page)).toContainText("[effort]");
+  await pythonReady(page);
+
+  // One click on a library model downloads it and shows the difference; the workspace stays on its own.
+  const dialog = await openCompare(page);
+  await dialog.getByLabel("Search the models").fill("nemotron nano");
+  await dialog.getByRole("button", { name: /Nemotron 3 Nano/ }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByLabel("Template name")).toHaveValue(ultra);
+  const tools = pane(page, "Tools");
+  await expect(tools.locator(".diff-del", { hasText: "effort" })).not.toHaveCount(0);
+  await expect(tools.getByTestId("diff-status")).toContainText("Only this template reads: medium_effort");
+  await expect(tools.getByTestId("diff-status")).toContainText(`You pass medium_effort, which ${nano} ignores`);
+
+  // The sources are there without asking; the comments can be left out.
+  const source = tools.getByTestId("source-diff");
+  await expect(source).toContainText("{# Ultra #}");
+  await tools.getByText("Ignore comments and blank lines", { exact: true }).click();
+  await expect(source).not.toContainText("{# Ultra #}");
+  await expect(tools).toContainText("1 without comments and blank lines");
+
+  // Without the flag the prompts match, which is said of these inputs only, with the templates' difference still shown.
+  await effort.getByRole("button", { name: "false", exact: true }).click();
+  await expect(tools.getByText("same for these inputs", { exact: true })).toBeVisible();
+  await expect(tools).toContainText("other inputs can still give different prompts");
+  await expect(source).toContainText("{% if medium_effort %}");
+  await effort.getByRole("button", { name: "true", exact: true }).click();
+  await expect(tools.getByTestId("output-diff").locator(".diff-del", { hasText: "effort" })).not.toHaveCount(0);
+
+  // Each part folds, and stays so.
+  await tools.getByRole("button", { name: "Output for these inputs" }).click();
+  await expect(tools.getByTestId("output-diff")).toHaveCount(0);
+
+  // Another tab and a reload keep the comparison.
+  await page.getByRole("tab", { name: "Explain" }).click();
+  await page.getByRole("tab", { name: "Diff" }).click();
+  await expect(source).toBeVisible();
+  await expect(tools.getByTestId("output-diff")).toHaveCount(0);
+  await page.waitForTimeout(800);
+  await page.reload();
+  await page.getByRole("tab", { name: "Diff" }).click();
+  await page.getByRole("button", { name: "Other template" }).click();
+  await expect(tools.getByTestId("output-diff").locator(".diff-del", { hasText: "effort" })).not.toHaveCount(0);
+
+  await page.getByRole("button", { name: "Share" }).click();
+  await expect(page.getByRole("status")).toContainText(`names ${nano} to compare with`);
+  const url = await page.evaluate(() => navigator.clipboard.readText());
+
+  // Opening the link shows the comparison is there, and asks the Hub for nothing until the button is pressed.
+  const fresh = await context.newPage();
+  const asked: string[] = [];
+  fresh.on("request", (request) => request.url().includes("huggingface.co") && asked.push(request.url()));
+  await mockModel(fresh, nano, `${body}\n{# Nano #}\nend`);
+  await fresh.goto(url);
+  await expect(output(fresh)).toContainText("[effort]");
+  const load = fresh.getByRole("button", { name: `Load ${nano} to compare` });
+  await expect(load).toBeVisible();
+  await fresh.waitForTimeout(500);
+  expect(asked).toEqual([]);
+  await load.click();
+  await expect(pane(fresh, "Tools").locator(".diff-del", { hasText: "effort" })).not.toHaveCount(0);
+  // The same commit as the one that was compared.
+  expect(asked[0]).toContain("/revision/abc123");
+});
+
+test("the template diff stays in reach below a long output, and a press on its title goes there", async ({ page }) => {
+  const turns = Array.from({ length: 30 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `Message ${i}` }));
+  const compare = { title: "other.jinja", templateName: "default", templates: [{ name: "default", template: "{% for m in messages %}({{ m.role }}) {{ m.content }}\n{% endfor %}" }] };
+  await page.goto("./" + encodeShare({ template: "{% for m in messages %}[{{ m.role }}] {{ m.content }}\n{% endfor %}", messages: turns, vars: {}, compare }));
+  await page.reload();
+  const tools = pane(page, "Tools");
+  await page.getByRole("tab", { name: "Diff" }).click();
+  await page.getByRole("button", { name: "Other template" }).click();
+  await expect(tools.getByTestId("output-diff")).toContainText("Message 29");
+  // The examples add to the page when they are done, which would push the sources down between the presses.
+  await expect(tools.getByTestId("example-diff")).toContainText("Rendered with");
+  const title = tools.getByRole("button", { name: "Template source" });
+  await expect(title).toBeInViewport({ ratio: 1 });
+  await expect(tools.getByTestId("source-diff")).not.toBeInViewport();
+  await title.click();
+  await expect(tools.getByTestId("source-diff")).toBeInViewport();
+  // Now that it is in view, its title folds it.
+  await title.click();
+  await expect(tools.getByTestId("source-diff")).toHaveCount(0);
+});
+
+test("the comparison says which example conversations tell the templates apart, and loads one", async ({ page }) => {
+  const turn = (reasoning: string) => `{% for m in messages %}{% if m.reasoning_content %}<think></think>${reasoning}{% endif %}{{ m.content }}|{% endfor %}`;
+  const picky = "{% if documents %}{{ raise_exception('No documents') }}{% endif %}";
+  const compare = { title: "other.jinja", templateName: "default", templates: [{ name: "default", template: picky + turn("{{ '\\n' }}") }] };
+  await page.goto("./" + encodeShare({ template: turn(""), messages: [{ role: "user", content: "Mine" }], vars: {}, compare }));
+  await page.reload();
+  const tools = pane(page, "Tools");
+  await page.getByRole("tab", { name: "Diff" }).click();
+  await page.getByRole("button", { name: "Other template" }).click();
+  const examples = tools.getByTestId("example-diff");
+  await expect(tools).toContainText("2 of 10 differ");
+  await expect(tools.getByTestId("output-diff")).toContainText("as 2 of the examples do below");
+  await expect(examples.getByRole("listitem")).toHaveCount(2);
+  await expect(examples.getByRole("listitem").nth(1)).toContainText("other.jinja fails");
+  await expect(examples).toContainText("Same prompt: Single user turn");
+  await expect(examples).toContainText("except add_generation_prompt");
+
+  // Looking at one leaves the conversation alone; loading it makes it the inputs.
+  await examples.getByRole("button", { name: "Reasoning in history" }).click();
+  await expect(examples.locator(".diff-add")).not.toHaveCount(0);
+  await expect(output(page)).toHaveText("Mine|");
+  await examples.getByRole("listitem").first().getByRole("button", { name: "Load" }).click();
+  await expect(output(page)).toContainText("Sunny, around 24 degrees.");
+  await expect(tools.getByTestId("output-diff").locator(".diff-add")).not.toHaveCount(0);
+});
+
+test("a comparison with a template that never finishes says how far the examples got", async ({ page }) => {
+  const loop = "{% for a in range(100000) %}{% for b in range(100000) %}{% set x = a * b %}{% endfor %}{% endfor %}";
+  const compare = { title: "loop.jinja", templateName: "default", templates: [{ name: "default", template: loop }] };
+  await page.goto("./" + encodeShare({ template: "{{ messages | length }}", messages: [{ role: "user", content: "Hi" }], vars: {}, compare }));
+  await page.reload();
+  await page.getByRole("tab", { name: "Diff" }).click();
+  await page.getByRole("button", { name: "Other template" }).click();
+  await expect(pane(page, "Tools")).toContainText("stopped after 0 of 10", { timeout: 50_000 });
+  await expect(output(page)).toHaveText("1");
+});
+
+test("a comparison by the JS engine is marked as out of date once Python is ready", async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/pyodide\.asm\.wasm/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const compare = { title: "other.jinja", templateName: "default", templates: [{ name: "default", template: "{{ messages | length }}" }] };
+  await page.goto("about:blank");
+  await page.goto("./" + encodeShare({ template: "{{ messages | length }}!", messages: [{ role: "user", content: "Hi" }], vars: {}, compare }));
+  const tools = pane(page, "Tools");
+  // A link's own text is called that, whatever title it was given.
+  await expect(tools).toContainText("+ From a link: other.jinja");
+  await expect(tools).toContainText("10 of 10 differ");
+  await expect(tools.getByText("updating…")).toHaveCount(0);
+  await page.evaluate(() => {
+    const seen = ((window as unknown as { seen: number[] }).seen = []) as number[];
+    new MutationObserver(() => seen.push(document.body.innerText.split("updating…").length - 1)).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  release();
+  await pythonReady(page);
+  await expect(tools.getByText("updating…")).toHaveCount(0);
+  await expect(tools).toContainText("10 of 10 differ");
+  // Both verdicts: for the inputs and for the examples.
+  expect(await page.evaluate(() => Math.max(...(window as unknown as { seen: number[] }).seen))).toBe(2);
+});
+
+test("a template from a file or a save is compared, with an error on one side shown as its own", async ({ page }) => {
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await setTemplate(page, "{{ bos_token }}{{ messages | length }} messages");
+  await expect(output(page)).toContainText("4 messages");
+  let dialog = await openCompare(page);
+  await dialog.getByRole("tab", { name: "Saved" }).click();
+  await dialog.getByRole("button", { name: /ChatML starter/ }).click();
+  const tools = pane(page, "Tools");
+  await expect(tools.locator(".diff-add", { hasText: "im_start" })).not.toHaveCount(0);
+
+  dialog = await openCompare(page);
+  await dialog.getByRole("tab", { name: "Paste" }).click();
+  await dialog.getByLabel("Template text").fill("{{ raise_exception('Only for paying roles') }}");
+  await dialog.getByRole("button", { name: "Compare", exact: true }).click();
+  await expect(tools).toContainText("this template: renders");
+  await expect(tools).toContainText("Only for paying roles");
+  await expect(tools).toContainText("comes without special tokens");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  // Opening a template that was saved without a comparison keeps this one.
+  await page.locator("header").getByRole("button", { name: "Library", exact: true }).click();
+  await page.getByRole("button", { name: /^ChatML starter/ }).click();
+  await expect(output(page)).toContainText("<|im_start|>");
+  await expect(tools).toContainText("Only for paying roles");
+
+  await tools.getByRole("button", { name: "Stop comparing with pasted text" }).click();
+  await expect(tools).toContainText("Compare this template with another model's");
 });
 
 test("opening another model takes back an untouched switch and the last model's flags", async ({ page }) => {

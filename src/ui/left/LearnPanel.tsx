@@ -8,7 +8,7 @@ import type { RenderContext } from "../../engines/types";
 import { LESSONS, type Lesson } from "../../lessons";
 import { useStore } from "../../state/store";
 import { Badge, Button, cx, Rich } from "../kit";
-import { DiffText } from "../side/DiffPanel";
+import { DiffText } from "../side/DiffText";
 
 const DONE_KEY = "jinjr:lessons";
 
@@ -34,6 +34,7 @@ function lessonWorkspace(lesson: Lesson, template = lesson.starter): Workspace {
     source: null,
     siblings: [],
     tokenizer: { addBosToken: null, addedTokens: tokens, hasTokenizerJson: false },
+    compare: null,
   };
 }
 
