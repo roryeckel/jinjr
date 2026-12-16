@@ -8,7 +8,7 @@
  * Requests that were merely waiting behind it are sent to the new worker.
  */
 import type { WorkerRequest, WorkerResponse } from "./protocol";
-import type { Engine, EngineId, RenderContext, RenderFailure, RenderResult } from "./types";
+import type { Engine, EngineId, RenderContext, RenderFailure, RenderResult, TemplateVariables } from "./types";
 
 export type EngineStatus =
   | { state: "loading" }
@@ -17,11 +17,11 @@ export type EngineStatus =
 
 type Outstanding =
   | { kind: "render"; resolve: (result: RenderResult) => void }
-  | { kind: "variables"; resolve: (variables: string[] | null) => void };
+  | { kind: "variables"; resolve: (answer: TemplateVariables | null) => void };
 
 type Pending = Outstanding & {
   request: WorkerRequest;
-  /** Identifies a render's inputs; unset for other requests. */
+  /** Identifies the inputs a request renders with; unset when it renders nothing. */
   inputs?: string;
 };
 
@@ -37,6 +37,13 @@ const TIMED_OUT: RenderFailure = {
   timeout: true,
 };
 
+/**
+ * Looking for defaults takes longer than rendering, so running out of time there says
+ * nothing about the render itself: the two are remembered apart.
+ */
+const memoryKey = (request: { type: "render" | "variables"; template: string }) =>
+  `${request.type}\0${request.template}`;
+
 export class WorkerEngine implements Engine {
   status: EngineStatus = { state: "loading" };
   private worker!: Worker;
@@ -45,7 +52,7 @@ export class WorkerEngine implements Engine {
   private pending = new Map<number, Pending>();
   private watchdog: ReturnType<typeof setTimeout> | undefined;
   private nextId = 1;
-  /** Template → the inputs it ran out of time with. */
+  /** Template (see `memoryKey`) → the inputs it ran out of time with. */
   private timedOut = new Map<string, Set<string>>();
   private listeners = new Set<(status: EngineStatus) => void>();
 
@@ -86,7 +93,7 @@ export class WorkerEngine implements Engine {
           this.pending.delete(message.id);
           this.watch();
           if (message.type === "result" && pending.kind === "render") pending.resolve(message.result);
-          else if (message.type === "variables" && pending.kind === "variables") pending.resolve(message.variables);
+          else if (message.type === "variables" && pending.kind === "variables") pending.resolve(message.answer);
         }
       };
       worker.onerror = (event) => {
@@ -133,20 +140,22 @@ export class WorkerEngine implements Engine {
     const waiting = [...this.pending].filter(([id]) => id !== stuckId);
     this.pending.clear();
 
-    if (stuck?.kind === "render") {
-      if (stuck.request.type === "render" && stuck.inputs !== undefined) this.remember(stuck.request.template, stuck.inputs);
-      stuck.resolve(TIMED_OUT);
-    } else stuck?.resolve(null);
+    if (stuck && stuck.request.type !== "init" && stuck.inputs !== undefined) this.remember(memoryKey(stuck.request), stuck.inputs);
+    if (stuck?.kind === "render") stuck.resolve(TIMED_OUT);
+    else stuck?.resolve(null);
 
     this.start();
     void this.ready.then((ok) => {
       for (const [id, entry] of waiting) {
         if (entry.kind === "variables") {
-          if (ok) this.send(id, entry);
-          else entry.resolve(null);
+          const { request, inputs } = entry;
+          if (!ok) entry.resolve(null);
+          else if (request.type === "variables" && inputs !== undefined && this.gaveUp(memoryKey(request), inputs)) {
+            this.send(id, { ...entry, request: { ...request, context: null }, inputs: undefined });
+          } else this.send(id, entry);
         } else if (!ok) {
           entry.resolve({ ok: false, error: "The engine stopped before this could render.", kind: "EngineError" });
-        } else if (entry.request.type === "render" && this.gaveUp(entry.request.template, entry.inputs ?? "")) {
+        } else if (entry.request.type === "render" && this.gaveUp(memoryKey(entry.request), entry.inputs ?? "")) {
           entry.resolve(TIMED_OUT);
         } else this.send(id, entry);
       }
@@ -154,16 +163,16 @@ export class WorkerEngine implements Engine {
   }
 
   /** True when rendering this would only stop the worker again. */
-  private gaveUp(template: string, inputs: string): boolean {
-    const seen = this.timedOut.get(template);
+  private gaveUp(key: string, inputs: string): boolean {
+    const seen = this.timedOut.get(key);
     return seen !== undefined && (seen.has(inputs) || seen.size >= GIVE_UP_AFTER);
   }
 
-  private remember(template: string, inputs: string) {
-    let seen = this.timedOut.get(template);
+  private remember(key: string, inputs: string) {
+    let seen = this.timedOut.get(key);
     if (!seen) {
       if (this.timedOut.size >= REMEMBERED_TEMPLATES) this.timedOut.delete(this.timedOut.keys().next().value!);
-      this.timedOut.set(template, (seen = new Set()));
+      this.timedOut.set(key, (seen = new Set()));
     }
     seen.add(inputs);
   }
@@ -173,19 +182,25 @@ export class WorkerEngine implements Engine {
       return { ok: false, error: this.status.state === "failed" ? this.status.error : "Engine unavailable", kind: "EngineError" };
     }
     const inputs = JSON.stringify([context, continueFinal ?? false]);
-    if (this.gaveUp(template, inputs)) return TIMED_OUT;
+    if (this.gaveUp(memoryKey({ type: "render", template }), inputs)) return TIMED_OUT;
     return new Promise((resolve) => {
       const request: WorkerRequest = { type: "render", id: this.nextId++, template, context, continueFinal };
       this.send(request.id, { kind: "render", resolve, request, inputs });
     });
   }
 
-  /** Variables the template reads; null when this engine cannot tell. */
-  async variables(template: string): Promise<string[] | null> {
+  /**
+   * Variables the template reads, and with a context the defaults it gives those that are not
+   * passed; null when this engine cannot tell. Inputs that ran out of time are not rendered again.
+   */
+  async variables(template: string, context: RenderContext | null, continueFinal?: boolean | string): Promise<TemplateVariables | null> {
     if (!(await this.ready)) return null;
+    const key = JSON.stringify([context, continueFinal ?? false]);
+    const renders = context !== null && !this.gaveUp(memoryKey({ type: "variables", template }), key);
+    const inputs = renders ? key : undefined;
     return new Promise((resolve) => {
-      const request: WorkerRequest = { type: "variables", id: this.nextId++, template };
-      this.send(request.id, { kind: "variables", resolve, request });
+      const request: WorkerRequest = { type: "variables", id: this.nextId++, template, context: renders ? context : null, continueFinal };
+      this.send(request.id, { kind: "variables", resolve, request, inputs });
     });
   }
 }

@@ -9,6 +9,6 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     const result = renderHfJinja(request.template, request.context);
     self.postMessage({ type: "result", id: request.id, result } satisfies WorkerResponse);
   } else {
-    self.postMessage({ type: "variables", id: request.id, variables: null } satisfies WorkerResponse);
+    self.postMessage({ type: "variables", id: request.id, answer: null } satisfies WorkerResponse);
   }
 };

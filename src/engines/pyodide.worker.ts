@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
 import type { WorkerRequest, WorkerResponse } from "./protocol";
+import type { TemplateVariables } from "./types";
 import variablesSource from "./template_variables.py?raw";
 import envSource from "./transformers_env.py?raw";
 
@@ -8,7 +9,7 @@ interface PyEnv {
 }
 
 interface PyAnalysis {
-  variables_json(template: string): string;
+  variables_json(template: string, context?: string, continueFinal?: boolean | string): string;
 }
 
 let env: PyEnv | null = null;
@@ -53,13 +54,14 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     if (result.line == null) delete result.line;
     post({ type: "result", id: request.id, result });
   } else {
-    let variables: string[] | null = null;
+    let answer: TemplateVariables | null = null;
     try {
-      const answer = JSON.parse(analysis.variables_json(request.template));
-      if (answer.ok) variables = answer.variables;
+      const context = request.context ? JSON.stringify(request.context) : undefined;
+      const reply = JSON.parse(analysis.variables_json(request.template, context, request.continueFinal ?? false));
+      if (reply.ok) answer = { variables: reply.variables, defaults: reply.defaults, output: reply.output };
     } catch {
-      variables = null;
+      answer = null;
     }
-    post({ type: "variables", id: request.id, variables });
+    post({ type: "variables", id: request.id, answer });
   }
 };

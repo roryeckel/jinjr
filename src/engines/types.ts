@@ -20,6 +20,23 @@ export interface RenderFailure {
 
 export type RenderResult = RenderSuccess | RenderFailure;
 
+/**
+ * What a template gave a variable that was not passed. Without `value`: it set the
+ * variable to several values in one render, or to one that JSON cannot hold.
+ */
+export interface TemplateDefault {
+  value?: unknown;
+}
+
+export interface TemplateVariables {
+  /** Names the template reads. */
+  variables: string[];
+  /** The defaults a render with the current inputs used, by name. */
+  defaults: Record<string, TemplateDefault>;
+  /** What that render wrote; null when it failed or there was none. */
+  output: string | null;
+}
+
 export type EngineId = "jinja2" | "hf";
 
 export interface Engine {

@@ -17,6 +17,7 @@ It is a static site. There is no server: templates render in your browser.
 
 - Two engines side by side: real Python Jinja2 (through Pyodide), configured exactly like `transformers.apply_chat_template`, and `@huggingface/jinja`, which transformers.js and the Hub widgets use. Any disagreement between them is reported.
 - Inputs as a form or as JSON: messages (including content parts, tool calls, reasoning), tools, documents, and every variable the template reads (`add_generation_prompt`, `enable_thinking`, `bos_token`, ...), detected automatically. Messages are reordered by dragging, and a field set on a message, such as its reasoning, is always shown. Setting a variable fills in a value of the right kind that the template accepts: one it compares the variable against, such as `thinking_mode` "chat" for DeepSeek but "enabled" for MiniMax.
+- A variable you leave unset shows the default the template gave it in the current render, such as `enable_thinking` true for Nemotron 3 Ultra. The value is recorded while the template runs with your inputs, so it is right when it depends on other inputs; a default the render did not reach is not shown.
 - `continue_final_message` is emulated the way transformers does it.
 - A template that uses `tools` or `documents` as a list fails when none are passed, because transformers then passes None. The error says so and offers to pass a sample, and Explain draws such an input dashed in grey.
 - A tool call's `arguments` given as a JSON string, as OpenAI clients send it, fails on a template that expects a dict: transformers passes it unchanged, while vLLM parses it before rendering. When the Python render works with the arguments parsed, the error says so and offers to parse them.
@@ -115,7 +116,7 @@ The first `dev` or `build` copies the Pyodide runtime into `public/pyodide`, so 
 
 ```
 src/core/        Lexer, whitespace rules, instrumentation, trace decoding, analysis. No UI code.
-src/engines/     The two engines, their Web Workers, the transformers-equivalent environment and the variable analysis.
+src/engines/     The two engines, their Web Workers, the transformers-equivalent environment and the analysis of variables and their defaults.
 src/state/       Store and render loop.
 src/ui/          React interface.
 src/lessons/     Guided lessons.

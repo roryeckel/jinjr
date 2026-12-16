@@ -2,7 +2,7 @@
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, GripVertical, Plus, Trash2 } from "lucide-react";
 import { type PointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { SAMPLE_DOCUMENT, SAMPLE_TOOL_CALL, SCENARIOS, WEATHER_TOOL } from "../core/analyze/scenarios";
-import { ALWAYS_PASSED, KNOWN_VARIABLES, variableExample, variableKind } from "../core/analyze/variables";
+import { ALWAYS_PASSED, defaultText, KNOWN_VARIABLES, UNDEFINED_NOTE, unsetControls, type UnsetControls } from "../core/analyze/variables";
 import { nextToolMessage, scenarioPatch } from "../core/examples";
 import { buildContext, type Message } from "../core/workspace";
 import { useStore } from "../state/store";
@@ -389,12 +389,17 @@ function ToolsTab() {
 }
 
 function VariableRow({ name, used }: { name: string; used: boolean }) {
-  const value = useStore((s) => s.ws.vars[name]);
+  const value = useStore((s) => (Object.hasOwn(s.ws.vars, name) ? s.ws.vars[name] : undefined));
   const template = useStore((s) => s.ws.template);
   const patchWs = useStore((s) => s.patchWs);
   const known = KNOWN_VARIABLES[name];
   const isSet = value !== undefined;
-  const kind = typeof value === "boolean" ? "boolean" : typeof value === "string" ? "string" : isSet ? "json" : variableKind(name, template);
+  // What the template used instead, when it is not set.
+  const fallback = useStore((s) => (!isSet && Object.hasOwn(s.defaults, name) ? s.defaults[name] : undefined));
+  const fallbackText = fallback && defaultText(fallback);
+  const shown = isSet ? value : fallback?.value;
+  const kind = typeof value === "boolean" ? "boolean" : typeof value === "string" ? "string" : "json";
+  const controls: UnsetControls = isSet ? { toggle: kind === "boolean" } : unsetControls(name, template, fallback);
   const setValue = (next: unknown) => {
     const vars = { ...useStore.getState().ws.vars };
     if (next === undefined) delete vars[name];
@@ -403,22 +408,36 @@ function VariableRow({ name, used }: { name: string; used: boolean }) {
   };
   return (
     <div className="rounded-lg border border-line p-2">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <code className="font-mono text-[12px] font-semibold">{name}</code>
         {!used && <Badge title="The template does not read this variable">unused</Badge>}
-        {!isSet && <Badge tone="warn" title="Undefined: false in an if, empty when printed">not set</Badge>}
+        {!isSet &&
+          (fallback ? (
+            <Badge title={`The template used its own value for this in the current render${fallbackText ? "" : "; it has no single value to show"}`}>
+              <span className="whitespace-pre-wrap">not set · template default{fallbackText ? `: ${fallbackText}` : ""}</span>
+            </Badge>
+          ) : (
+            <Badge tone="warn" title={UNDEFINED_NOTE}>not set</Badge>
+          ))}
         <div className="ml-auto flex items-center gap-1">
-          {kind === "boolean" ? (
+          {controls.toggle &&
             ["true", "false"].map((option) => (
-              <Button key={option} size="sm" active={String(value) === option} onClick={() => setValue(option === "true")}>
+              <Button
+                key={option}
+                size="sm"
+                active={String(value) === option}
+                className={cx(!isSet && shown === (option === "true") && "!border-dashed !border-accent")}
+                title={!isSet && shown === (option === "true") ? "In effect: the template's default" : undefined}
+                onClick={() => setValue(option === "true")}
+              >
                 {option}
               </Button>
-            ))
-          ) : !isSet ? (
-            <Button size="sm" onClick={() => setValue(variableExample(name, template))}>
+            ))}
+          {controls.set && (
+            <Button size="sm" onClick={() => setValue(controls.set!.value)}>
               Set
             </Button>
-          ) : null}
+          )}
           {isSet && (
             <IconButton label={`Unset ${name}`} onClick={() => setValue(undefined)}>
               <Trash2 size={12} />
@@ -428,7 +447,14 @@ function VariableRow({ name, used }: { name: string; used: boolean }) {
       </div>
       {known && <p className="mt-0.5 text-[11.5px] text-muted">{known.description}</p>}
       {isSet && kind === "string" && (
-        <input aria-label={name} className={cx(inputClass, "mt-1.5 font-mono")} value={value as string} onChange={(event) => setValue(event.target.value)} />
+        // Not an input: that drops line breaks, which a template's own default may have.
+        <textarea
+          aria-label={name}
+          className={cx(textareaClass, "mt-1.5 block font-mono")}
+          rows={Math.min(8, (value as string).split("\n").length)}
+          value={value as string}
+          onChange={(event) => setValue(event.target.value)}
+        />
       )}
       {isSet && kind === "json" && (
         <div className="mt-1.5">
