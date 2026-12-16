@@ -34,6 +34,47 @@ test("pointing at output highlights the template code that wrote it", async ({ p
   await expect(page.getByText(/iteration 2 of/)).toBeVisible();
 });
 
+test("hovering a test whose behaviour changed names the version and what older ones do", async ({ page }) => {
+  await setTemplate(page, "{{ messages[0].content is none }}");
+  const word = page.locator(".cm-content").first().getByText("none", { exact: true });
+  await word.hover();
+  // The first move highlights the tag, which redraws the word; the tooltip opens on the next one, as with a real pointer.
+  await expect(page.locator(".cm-content .j-focus").first()).toBeVisible();
+  await word.hover({ position: { x: 3, y: 5 } });
+  const tip = page.locator(".j-tip");
+  await expect(tip).toContainText("transformers 5.23+");
+  await expect(tip).toContainText("Older versions: The key is kept");
+});
+
+test("a long hover doc scrolls when it does not fit above or below the word", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 520 });
+  await setTemplate(page, `${"\n".repeat(6)}{{ messages[0].content is none }}`);
+  // The doc ends with what the tag did in this render, so the render has to be there first.
+  await expect(output(page)).toContainText(/false/i);
+  const word = page.locator(".cm-content").first().getByText("none", { exact: true });
+  await word.hover();
+  await expect(page.locator(".cm-content .j-focus").first()).toBeVisible();
+  await word.hover({ position: { x: 3, y: 5 } });
+  const box = page.locator(".cm-tooltip-hover");
+  await expect(box).toBeVisible();
+  // The window is short enough that the doc is cut; its end must be reachable.
+  await expect.poll(() => box.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+  await box.hover();
+  await page.mouse.wheel(0, 400);
+  await expect(page.locator(".j-tip-run")).toBeInViewport({ ratio: 1 });
+});
+
+test("the reference says which version changed an entry and what older ones do", async ({ page }) => {
+  await page.getByRole("button", { name: "Reference", exact: true }).click();
+  await page.getByLabel("Search the reference").fill("namespace");
+  const entry = page.getByRole("button", { name: /^namespace\(/ });
+  await expect(entry).not.toContainText("transformers 5.22.2+");
+  await entry.click();
+  await expect(entry).toContainText("transformers 5.22.2+");
+  await expect(entry).toContainText("raises a SecurityError");
+  await expect(entry).toContainText("Older versions: Setting ns._x raises no error");
+});
+
 test("the header links to the source code", async ({ page }) => {
   const link = page.locator("header").getByRole("link", { name: "Source code on GitHub" });
   await expect(link).toBeVisible();

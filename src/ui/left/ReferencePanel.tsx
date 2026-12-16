@@ -1,11 +1,11 @@
 /** Searchable cheat sheet of Jinja syntax and chat-template conventions. */
 import { useMemo, useState } from "react";
-import { DOCS, DOC_SECTIONS, type DocEntry } from "../../core/explain/docs";
+import { DOCS, DOC_SECTIONS, versionLabel, type DocEntry } from "../../core/explain/docs";
 import { Badge, cx, inputClass, Rich } from "../kit";
 
 function Entry({ entry }: { entry: DocEntry }) {
   const [open, setOpen] = useState(false);
-  const more = Boolean(entry.detail || entry.example);
+  const more = Boolean(entry.detail || entry.versions || entry.example);
   return (
     <button
       type="button"
@@ -20,6 +20,12 @@ function Entry({ entry }: { entry: DocEntry }) {
       </span>
       <span className="block text-[12px] text-muted"><Rich text={entry.summary} /></span>
       {open && entry.detail && <span className="mt-1 block text-[12px]"><Rich text={entry.detail} /></span>}
+      {open && entry.versions?.map((note) => (
+        <span key={versionLabel(note)} className="mt-1 block text-[12px]">
+          <Badge>{versionLabel(note)}</Badge> <Rich text={note.now} />
+          <span className="block text-muted"><Rich text={`Older versions: ${note.before}`} /></span>
+        </span>
+      ))}
       {open && entry.example && (
         <code className="mt-1 block rounded-md bg-sunken px-2 py-1 font-mono text-[11.5px] whitespace-pre-wrap">{entry.example}</code>
       )}

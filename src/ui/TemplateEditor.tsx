@@ -19,7 +19,7 @@ import {
 } from "@codemirror/view";
 import { useEffect, useRef } from "react";
 import { deadSegments, segmentAt, unseenCaptures } from "../core/coverage";
-import type { DocEntry } from "../core/explain/docs";
+import { versionLabel, type DocEntry } from "../core/explain/docs";
 import { classifyTag, docForDelimiter, docForToken, type TokenRole } from "../core/explain/explain";
 import { lex, normalizeNewlines, type Segment } from "../core/lexer";
 import type { Analysis, Trace } from "../core/trace";
@@ -189,6 +189,11 @@ function tooltipDom(doc: DocEntry | undefined, fallbackName: string, run: string
     head.append(el("span", "j-tip-name", doc.signature ?? doc.name), el("span", "j-tip-cat", CATEGORY_LABEL[doc.category] ?? doc.category));
     dom.append(head, rich("", doc.summary));
     if (doc.detail) dom.append(rich("j-tip-detail", doc.detail));
+    for (const note of doc.versions ?? []) {
+      const block = el("div", "j-tip-version");
+      block.append(el("div", "j-tip-since", versionLabel(note)), rich("", note.now), rich("j-tip-before", `Older versions: ${note.before}`));
+      dom.append(block);
+    }
     if (doc.example) dom.append(el("div", "j-tip-code", doc.example));
     const notes: string[] = [];
     if (doc.transformers) notes.push("Added by transformers; not part of standard Jinja2.");
