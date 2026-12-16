@@ -3,12 +3,12 @@
  * see in the output. Static checks read the template; dynamic ones compare
  * renders that the caller supplies.
  */
-import type { RenderResult } from "../../engines/types";
+import type { RenderResult, TemplateDefault } from "../../engines/types";
 import { tokenizeTag } from "../lexer";
 import type { Analysis, TracedRender } from "../trace";
 import type { Workspace } from "../workspace";
 import type { PrefixReport } from "./prefix";
-import { ALWAYS_PASSED } from "./variables";
+import { ALWAYS_PASSED, defaultText } from "./variables";
 
 export interface Lint {
   id: string;
@@ -24,6 +24,8 @@ export interface LintInputs {
   analysis: Analysis;
   /** Variables the template reads. */
   variables: string[];
+  /** Values the template gave variables that are not passed. */
+  defaults?: Record<string, TemplateDefault>;
   workspace: Workspace;
   results: { jinja2?: TracedRender; hf?: TracedRender };
   /** The same render with add_generation_prompt flipped. */
@@ -113,14 +115,31 @@ export function runLints(input: LintInputs): Lint[] {
 
   // --- Missing inputs -----------------------------------------------------
   const provided = new Set([...Object.keys(workspace.vars), ...ALWAYS_PASSED]);
-  const missing = variables.filter((name) => !provided.has(name));
+  const unset = variables.filter((name) => !provided.has(name));
+  const defaults = input.defaults ?? {};
+  const defaulted = unset.filter((name) => Object.hasOwn(defaults, name));
+  const missing = unset.filter((name) => !Object.hasOwn(defaults, name));
   if (missing.length) {
     lints.push({
       id: "unset-variables",
       severity: "info",
       title: `Not set: ${missing.join(", ")}`,
       detail:
-        "The template reads these but they are not among the inputs, so they are undefined: false in an if, empty when printed. Set them under Inputs → Variables to see the other branches.",
+        "The template reads these but they are not among the inputs, so they are undefined: false in a plain if, empty when printed. A template can still treat unset as on by testing `is defined`. Set them under Inputs → Variables to see the other branches.",
+    });
+  }
+
+  if (defaulted.length) {
+    const list = defaulted.map((name) => {
+      const text = defaultText(defaults[name]);
+      return text === null ? name : `${name} = ${text}`;
+    });
+    lints.push({
+      id: "defaulted-variables",
+      severity: "info",
+      title: `Defaulted by the template: ${list.join(", ")}`,
+      detail:
+        "These are not among the inputs, so the template used its own value for them in this render. A name shown without a value has no single one to show. Set them under Inputs → Variables to override the default.",
     });
   }
 

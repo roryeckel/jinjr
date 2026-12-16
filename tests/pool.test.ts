@@ -26,11 +26,13 @@ class FakeWorker {
     this.received.push(request);
     if (request.type === "init") return this.answer({ type: "ready", info: "fake" });
     if (this.stuck) return;
-    if (request.type === "variables") return this.answer({ type: "variables", id: request.id, variables: [] });
-    if (request.template.includes("LOOP")) {
+    // Looking for defaults renders the template too; listing names alone does not.
+    const slow = request.type === "render" ? "LOOP" : "SLOW DEFAULTS";
+    if (request.template.includes(slow) && (request.type === "render" || request.context)) {
       this.stuck = true;
       return;
     }
+    if (request.type === "variables") return this.answer({ type: "variables", id: request.id, answer: { variables: [], defaults: {}, output: null } });
     this.answer({ type: "result", id: request.id, result: { ok: true, output: request.template } });
   }
 
@@ -100,11 +102,33 @@ describe("worker engine", () => {
     const engine = newEngine();
     const stuck = engine.render("LOOP", {});
     const waiting = engine.render("after", {});
-    const variables = engine.variables("after");
+    const variables = engine.variables("after", {});
     await vi.advanceTimersByTimeAsync(4100);
     await expect(stuck).resolves.toMatchObject({ timeout: true });
     await expect(waiting).resolves.toEqual({ ok: true, output: "after" });
-    await expect(variables).resolves.toEqual([]);
+    await expect(variables).resolves.toEqual({ variables: [], defaults: {}, output: null });
+  });
+
+  it("lists variables without rendering again for inputs that ran out of time looking for defaults", async () => {
+    const engine = newEngine();
+    // The second is already waiting when the first runs out of time.
+    const both = [engine.variables("SLOW DEFAULTS", {}), engine.variables("SLOW DEFAULTS", {})];
+    await vi.advanceTimersByTimeAsync(4100);
+    const names = { variables: [], defaults: {}, output: null };
+    await expect(Promise.all(both)).resolves.toEqual([null, names]);
+    await expect(engine.variables("SLOW DEFAULTS", {})).resolves.toEqual(names);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(FakeWorker.started).toBe(2);
+  });
+
+  it("still renders a template that ran out of time looking for defaults", async () => {
+    const engine = newEngine();
+    for (const n of [1, 2, 3]) {
+      const attempt = engine.variables("SLOW DEFAULTS", { n });
+      await vi.advanceTimersByTimeAsync(4100);
+      await expect(attempt).resolves.toBeNull();
+    }
+    await expect(engine.render("SLOW DEFAULTS", { n: 1 })).resolves.toEqual({ ok: true, output: "SLOW DEFAULTS" });
   });
 
   it("does not count time spent in the queue against a request", async () => {

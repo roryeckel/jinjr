@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { judge, SAMPLE_DOCUMENT, SAMPLE_TOOL_CALL, SCENARIOS, WEATHER_TOOL } from "../src/core/analyze/scenarios";
-import { ALWAYS_PASSED, variableExample, variableKind } from "../src/core/analyze/variables";
+import { ALWAYS_PASSED, unsetControls } from "../src/core/analyze/variables";
 import { inputsForTemplate, nextToolMessage } from "../src/core/examples";
 import type { NamedTemplate } from "../src/core/hub";
 import { analyze, tracedRender } from "../src/core/trace";
@@ -287,6 +287,54 @@ describe.skipIf(corpus.length === 0)("real chat templates", () => {
       expect(problems).toEqual([]);
     });
 
+    it("have their defaults found without changing the render", async () => {
+      const problems: string[] = [];
+      const defaulting = new Set<string>();
+      for (const entry of corpus) {
+        for (const { name, template } of entry.templates) {
+          for (const scenario of SCENARIOS) {
+            const context = { ...entry.specialTokens, ...scenario.context };
+            const clean = await python.render(template, context);
+            const answer = await python.variables(template, context);
+            if (answer.output !== (clean.ok ? clean.output : null)) problems.push(`${entry.id}/${name}/${scenario.id}`);
+            if (Object.keys(answer.defaults ?? {}).length) defaulting.add(`${entry.id}/${name}`);
+          }
+        }
+      }
+      expect(problems).toEqual([]);
+      expect(defaulting.size).toBeGreaterThan(15);
+    });
+
+    it("have the defaults the template gives them", async () => {
+      const defaults = async (id: string, vars = {}) => {
+        const { template, tokens } = named(id);
+        return (await python.variables(template, { ...tokens, ...buildContext(defaultWorkspace()), ...vars })).defaults;
+      };
+      expect(await defaults("nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16/default")).toEqual({
+        enable_thinking: { value: true },
+        medium_effort: { value: false },
+        truncate_history_thinking: { value: true },
+      });
+      expect(await defaults("meta-llama/Llama-3.1-8B-Instruct/default")).toEqual({
+        date_string: { value: "26 Jul 2024" },
+        tools_in_user_message: { value: true },
+      });
+      // Used only when no system message comes first.
+      const minimax = "MiniMaxAI/MiniMax-M3/default";
+      expect(await defaults(minimax)).not.toHaveProperty("model_identity");
+      expect(await defaults(minimax, { messages: [{ role: "user", content: "hi" }] })).toHaveProperty("model_identity.value");
+      const deepseek = "deepseek-ai/DeepSeek-V4.1-Flash/default";
+      expect(await defaults(deepseek)).toMatchObject({ thinking_mode: { value: "thinking" } });
+      expect(await defaults(deepseek, { enable_thinking: false })).toMatchObject({ thinking_mode: { value: "chat" } });
+      // Set inside a macro.
+      expect(await defaults("openai/gpt-oss-20b/default")).toMatchObject({ reasoning_effort: { value: "medium" } });
+      // Assigned to another name.
+      expect(await defaults("Qwen/Qwen3.8-27B/default")).toEqual({ reasoning_effort: { value: "xhigh" } });
+      // The default is false, but reasoning_effort then decides.
+      const granite = await defaults("ibm-granite/granite-4.2-8b/default", { reasoning_effort: "low" });
+      expect(granite?.low_effort).toEqual({});
+    });
+
     it("render with the value the Variables tab offers for them", async () => {
       // Rules a template sets on the conversation or engine limits, not on the variable's value.
       const exceptions: Record<string, string> = {
@@ -301,14 +349,16 @@ describe.skipIf(corpus.length === 0)("real chat templates", () => {
       for (const entry of corpus) {
         for (const { name, template } of entry.templates) {
           const base = { ...entry.specialTokens, ...buildContext(defaultWorkspace()) };
-          const read = ((await python.variables(template)).variables ?? []).filter((v) => !ALWAYS_PASSED.includes(v) && !/_token$/.test(v));
+          const answer = await python.variables(template, base);
+          const read = (answer.variables ?? []).filter((v) => !ALWAYS_PASSED.includes(v) && !/_token$/.test(v));
           for (const [engine, render] of [["jinja2", python.render], ["hf", hfEngine.render]] as const) {
             if (!(await render(template, base)).ok) continue;
             for (const variable of read) {
               const skip = exceptions[`${entry.id}/${name} ${variable}`];
               if (skip === "both" || skip === engine) continue;
               // The boolean buttons offer true and false; Set offers variableExample.
-              const values = variableKind(variable, template) === "boolean" ? [true, false] : [variableExample(variable, template)];
+              const controls = unsetControls(variable, template, answer.defaults?.[variable]);
+              const values = [...(controls.toggle ? [true, false] : []), ...(controls.set ? [controls.set.value] : [])];
               for (const value of values) {
                 checked++;
                 const result = await render(template, { ...base, [variable]: value });

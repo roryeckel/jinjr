@@ -13,6 +13,7 @@ const ICON = {
 export function useLints(): Lint[] {
   const analysis = useStore((s) => s.analysis);
   const variables = useStore((s) => s.variables);
+  const defaults = useStore((s) => s.defaults);
   const workspace = useStore((s) => s.ws);
   const results = useStore((s) => s.results);
   const flipped = useStore((s) => s.flipped);
@@ -22,12 +23,13 @@ export function useLints(): Lint[] {
       runLints({
         analysis,
         variables,
+        defaults,
         workspace,
         results,
         flippedGenerationPrompt: flipped ?? undefined,
         prefix: prefix ?? undefined,
       }),
-    [analysis, variables, workspace, results, flipped, prefix],
+    [analysis, variables, defaults, workspace, results, flipped, prefix],
   );
 }
 
@@ -52,7 +54,7 @@ export function LintsPanel() {
           >
             <span className="mt-0.5 shrink-0">{ICON[lint.severity]}</span>
             <span>
-              <span className="block text-[12.5px] font-semibold">{lint.title}</span>
+              <span className="block text-[12.5px] font-semibold whitespace-pre-wrap">{lint.title}</span>
               <span className="block text-[12px] text-muted">{lint.detail}</span>
               {lint.range && <span className="mt-0.5 block text-[11px] text-faint">Click to {active ? "clear the highlight" : "show it in the template"}.</span>}
             </span>

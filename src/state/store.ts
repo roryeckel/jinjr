@@ -6,7 +6,7 @@ import { decodeShare } from "../core/share";
 import { analyze, type Analysis, type TracedRender } from "../core/trace";
 import { defaultWorkspace, fromShared, templateTitle, toSaved, workspaceFromBundle, type SharedWorkspace, type Workspace } from "../core/workspace";
 import type { EngineStatus } from "../engines/pool";
-import type { EngineId, RenderResult } from "../engines/types";
+import type { EngineId, RenderResult, TemplateDefault } from "../engines/types";
 
 export type SideTab = "explain" | "trace" | "matrix" | "lints" | "diff" | "tokens" | "run";
 export type LeftTab = "library" | "learn" | "reference";
@@ -40,6 +40,8 @@ interface State extends Settings {
   /** Variables the template reads; exact once the Python engine has answered. */
   variables: string[];
   variablesExact: boolean;
+  /** Values the template gave variables that are not passed, in a render with the current inputs. */
+  defaults: Record<string, TemplateDefault>;
   /** The same render with add_generation_prompt flipped, for the lints. */
   flipped: RenderResult | null;
   prefix: PrefixReport | null;
@@ -161,6 +163,7 @@ export const useStore = create<State>((set, get) => {
     resultTemplate: {},
     variables: [],
     variablesExact: false,
+    defaults: {},
     flipped: null,
     prefix: null,
     stringArguments: null,
@@ -200,6 +203,7 @@ export const useStore = create<State>((set, get) => {
         analysis: analyze(next.template),
         results: {},
         resultTemplate: {},
+        defaults: {},
         hover: null,
         pinned: null,
         step: null,

@@ -2,7 +2,7 @@
 import { useMemo } from "react";
 import { findGuards } from "../../core/analyze/lints";
 import { unseenCaptures } from "../../core/coverage";
-import { ALWAYS_PASSED, KNOWN_VARIABLES } from "../../core/analyze/variables";
+import { ALWAYS_PASSED, defaultText, KNOWN_VARIABLES, UNDEFINED_NOTE } from "../../core/analyze/variables";
 import type { StmtSeg } from "../../core/lexer";
 import type { BlockNode, Node } from "../../core/structure";
 import { findTokens } from "../../core/tokens";
@@ -75,6 +75,7 @@ function Outline({ nodes, depth = 0, unseen }: { nodes: Node[]; depth?: number; 
 export function ExplainPanel() {
   const analysis = useStore((s) => s.analysis);
   const variables = useStore((s) => s.variables);
+  const defaults = useStore((s) => s.defaults);
   const vars = useStore((s) => s.ws.vars);
   const tools = useStore((s) => s.ws.tools);
   const documents = useStore((s) => s.ws.documents);
@@ -95,6 +96,14 @@ export function ExplainPanel() {
   // transformers always passes tools and documents, but as None when Inputs has none.
   const asNone = new Set([...(tools === null ? ["tools"] : []), ...(documents === null ? ["documents"] : [])]);
   const provided = new Set([...Object.keys(vars), ...ALWAYS_PASSED.filter((name) => !asNone.has(name))]);
+  const isDefaulted = (name: string) => !provided.has(name) && !asNone.has(name) && Object.hasOwn(defaults, name);
+  const isUndefined = (name: string) => !provided.has(name) && !asNone.has(name) && !Object.hasOwn(defaults, name);
+  const inputTitle = (name: string) => {
+    if (asNone.has(name)) return `Passed as None: no ${name} are set in Inputs → Tools.`;
+    const description = KNOWN_VARIABLES[name]?.description ?? "A keyword argument you pass to apply_chat_template.";
+    if (isDefaulted(name)) return `${description} Not set; template default: ${defaultText(defaults[name]) ?? "no single value"}.`;
+    return isUndefined(name) ? `${description} Not set. ${UNDEFINED_NOTE}` : description;
+  };
   const hasBlocks = analysis.structure.root.some((n) => n.kind === "block");
   const unseen = useUnseen();
 
@@ -110,14 +119,16 @@ export function ExplainPanel() {
           {variables.map((name) => (
             <span
               key={name}
-              title={
-                asNone.has(name)
-                  ? `Passed as None: no ${name} are set in Inputs → Tools.`
-                  : (KNOWN_VARIABLES[name]?.description ?? "A keyword argument you pass to apply_chat_template.")
-              }
+              title={inputTitle(name)}
               className={cx(
                 "rounded-md border px-1.5 py-0.5 font-mono text-[11.5px]",
-                provided.has(name) ? "border-line" : asNone.has(name) ? "border-dashed border-faint text-muted" : "border-dashed border-warn text-warn",
+                provided.has(name)
+                  ? "border-line"
+                  : asNone.has(name)
+                    ? "border-dashed border-faint text-muted"
+                    : isDefaulted(name)
+                      ? "border-dashed border-accent"
+                      : "border-dashed border-warn text-warn",
               )}
             >
               {name}
@@ -125,8 +136,20 @@ export function ExplainPanel() {
           ))}
           {!variables.length && <span className="text-muted">No inputs at all.</span>}
         </div>
-        {variables.some((n) => !provided.has(n) && !asNone.has(n)) && (
-          <p className="mt-1.5 text-[11.5px] text-muted">Dashed coloured names are not set in Inputs, so the template sees them as undefined.</p>
+        {variables.some(isDefaulted) && (
+          <p className="mt-1.5 text-[11.5px] text-muted">
+            Not set, so the template used its own default:{" "}
+            <span className="whitespace-pre-wrap">
+              {variables
+                .filter(isDefaulted)
+                .map((name) => `${name} = ${defaultText(defaults[name]) ?? "no single value"}`)
+                .join(", ")}
+            </span>
+            .
+          </p>
+        )}
+        {variables.some(isUndefined) && (
+          <p className="mt-1.5 text-[11.5px] text-muted">Names in the warning colour are not set in Inputs, so the template sees them as undefined.</p>
         )}
         {variables.some((n) => asNone.has(n)) && (
           <p className="mt-1.5 text-[11.5px] text-muted">Dashed grey names are passed as None: none are set in Inputs → Tools.</p>

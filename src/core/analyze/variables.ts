@@ -4,6 +4,7 @@
  * stand-in used until the Python engine has loaded.
  */
 import { tokenizeTag, type Token } from "../lexer";
+import type { TemplateDefault } from "../../engines/types";
 import type { Analysis } from "../trace";
 
 export type VariableKind = "boolean" | "string" | "json";
@@ -80,6 +81,17 @@ export const KNOWN_VARIABLES: Record<string, KnownVariable> = {
 
 /** Always passed by transformers, so they are never "missing". */
 export const ALWAYS_PASSED = ["messages", "tools", "documents", "add_generation_prompt"];
+
+/** What a variable is when it is not passed and the template gives it no default. */
+export const UNDEFINED_NOTE =
+  "Undefined: false in a plain if, empty when printed. A template can still treat unset as on by testing `is defined`.";
+
+/** A template's default as short text, as JSON; null when it has no single value. */
+export function defaultText({ value }: TemplateDefault): string | null {
+  if (value === undefined) return null;
+  const text = JSON.stringify(value);
+  return text.length > 60 ? `${text.slice(0, 59)}…` : text;
+}
 
 const KEYWORDS = new Set([
   "if", "elif", "else", "endif", "for", "endfor", "in", "recursive", "set", "endset", "macro", "endmacro", "call",
@@ -177,6 +189,28 @@ export function variableExample(name: string, template: string): unknown {
     if (literal !== undefined) return literal;
   }
   return KNOWN_VARIABLES[name]?.example ?? (kind === "string" ? "" : null);
+}
+
+/** The controls the Variables tab shows for a variable that is not set. */
+export interface UnsetControls {
+  /** true and false buttons. */
+  toggle: boolean;
+  /** The value a Set button fills in; no such button when absent. */
+  set?: { value: unknown };
+}
+
+/**
+ * The template's text suggests a control, and the default it gave may add another. The default
+ * never takes one away: `false` can be a flag, or stand for "no list" or "none of the names".
+ */
+export function unsetControls(name: string, template: string, fallback?: TemplateDefault): UnsetControls {
+  const value = fallback?.value;
+  const isFlag = typeof value === "boolean";
+  const other = value != null && !isFlag ? { value } : undefined;
+  if (variableKind(name, template) === "boolean") return { toggle: true, set: other };
+  const example = variableExample(name, template);
+  // An empty example says nothing, so the template's own value is the better start.
+  return { toggle: isFlag, set: (example === null || example === "") && other ? other : { value: example } };
 }
 
 /** A sensible input control for a variable, from the known list or from how the template uses it. */

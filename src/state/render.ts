@@ -22,7 +22,7 @@ async function renderNow() {
   const stale = () => run !== generation;
 
   if (!useStore.getState().variablesExact || engines.jinja2.status.state !== "ready") {
-    useStore.setState({ variables: guessVariables(analysis), variablesExact: false });
+    useStore.setState({ variables: guessVariables(analysis), variablesExact: false, defaults: {} });
   }
 
   const hf = tracedRender(engines.hf, ws.template, context, analysis).then((result) => {
@@ -46,6 +46,8 @@ async function renderNow() {
     results: { ...s.results, jinja2: reference },
     resultTemplate: { ...s.resultTemplate, jinja2: ws.template },
     stringArguments: null,
+    // Defaults of the template before this one do not belong beside its output.
+    ...(s.resultTemplate.jinja2 === ws.template ? {} : { defaults: {} }),
   }));
 
   // A template that ran out of time would only do so again with slightly different inputs.
@@ -57,19 +59,27 @@ async function renderNow() {
   if (stale()) return;
   if (explained) useStore.setState({ stringArguments: ws });
 
-  const [variables, flipped, prefix] = await Promise.all([
-    jinja2.variables(ws.template),
+  // Shown as soon as it is there: the checks below take several more renders.
+  const listed = jinja2.variables(ws.template, timedOut ? null : context, ws.continueFinal).then((read) => {
+    if (stale()) return;
+    if (!read) {
+      // Python cannot list the variables of a template it cannot parse; estimate them
+      // from the text as typed, so the list never describes an earlier version of the template.
+      useStore.setState({ variables: guessVariables(analysis), variablesExact: false, defaults: {} });
+      return;
+    }
+    // Defaults come from a render of their own. If it wrote something else (a template that uses the
+    // time or a random choice), they are not the ones behind the output on screen.
+    const sameRender = read.output === (reference.ok ? reference.output : null);
+    useStore.setState({ variables: read.variables, variablesExact: true, defaults: sameRender ? read.defaults : {} });
+  });
+  const [flipped, prefix] = await Promise.all([
     timedOut ? null : jinja2.render(ws.template, { ...context, add_generation_prompt: !context.add_generation_prompt }),
     timedOut ? null : checkPrefixStability((ctx) => jinja2.render(ws.template, ctx), context),
+    listed,
   ]);
   if (stale()) return;
-  useStore.setState({
-    flipped,
-    prefix,
-    // Python cannot list the variables of a template it cannot parse; estimate them
-    // from the text as typed, so the list never describes an earlier version of the template.
-    ...(variables ? { variables, variablesExact: true } : { variables: guessVariables(analysis), variablesExact: false }),
-  });
+  useStore.setState({ flipped, prefix });
   await hf;
 }
 

@@ -13,6 +13,32 @@ const ids = (continueFinal: boolean, python: string, js: string) => {
   }).map((lint) => lint.id);
 };
 
+describe("unset variable lints", () => {
+  const titles = (defaults: Record<string, { value?: unknown }>, vars: Record<string, unknown> = {}) => {
+    const base = defaultWorkspace();
+    const workspace = { ...base, vars: { ...base.vars, ...vars } };
+    const lints = runLints({ analysis: analyze(workspace.template), variables: ["enable_thinking", "effort", "other"], defaults, workspace, results: {} });
+    return Object.fromEntries(lints.filter((l) => l.id.endsWith("-variables")).map((l) => [l.id, l.title]));
+  };
+
+  it("lists a variable the template defaulted apart from the undefined ones", () => {
+    expect(titles({ enable_thinking: { value: true }, effort: {} })).toEqual({
+      "defaulted-variables": "Defaulted by the template: enable_thinking = true, effort",
+      "unset-variables": "Not set: other",
+    });
+  });
+
+  it("does not take a name every JavaScript object has for a defaulted one", () => {
+    const workspace = defaultWorkspace();
+    const lints = runLints({ analysis: analyze(workspace.template), variables: ["constructor"], defaults: {}, workspace, results: {} });
+    expect(lints.map((l) => l.title)).toContain("Not set: constructor");
+  });
+
+  it("leaves out a variable that is set", () => {
+    expect(titles({ enable_thinking: { value: true } }, { enable_thinking: false })).toEqual({ "unset-variables": "Not set: effort, other" });
+  });
+});
+
 describe("engine parity lint", () => {
   it("warns when the engines disagree", () => {
     expect(ids(false, "a", "b")).toContain("engine-mismatch");

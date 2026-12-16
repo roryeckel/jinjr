@@ -414,6 +414,52 @@ test("the library search filters every section and opens matching folders", asyn
   await expect(page.getByRole("heading", { name: "Starter formats" })).toBeVisible();
 });
 
+test("an unset variable shows the default the template gives it", async ({ page }) => {
+  await setTemplate(page, "{% set enable_thinking = enable_thinking if enable_thinking is defined else True %}{{ 'ON' if enable_thinking else 'OFF' }}{{ other }}");
+  await pythonReady(page);
+  await page.getByRole("tab", { name: "Variables" }).click();
+  await expect(page.getByText("not set · template default: true")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTitle("In effect: the template's default")).toHaveText("true");
+  await expect(page.locator("section", { hasText: /^Reads/ })).toContainText("enable_thinking = true");
+
+  await page.getByRole("button", { name: "false", exact: true }).last().click();
+  await expect(output(page)).toContainText("OFF");
+  await expect(page.getByText("template default")).toHaveCount(0);
+  await page.getByRole("button", { name: "Unset enable_thinking" }).click();
+  await expect(page.getByText("not set · template default: true")).toBeVisible();
+
+  await page.getByRole("tab", { name: /^Lints/ }).click();
+  await expect(page.getByText("Defaulted by the template: enable_thinking = true")).toBeVisible();
+  await expect(page.getByText("Not set: other")).toBeVisible();
+});
+
+test("a default that is not a boolean is not shown as one", async ({ page }) => {
+  // Only `is defined` is asked of them, which on its own suggests a boolean.
+  await setTemplate(page, "{% set a = a if a is defined else {'toString': 1} %}{% set b = b if b is defined else 'false' %}{{ a }}{{ b }}");
+  await pythonReady(page);
+  await page.getByRole("tab", { name: "Variables" }).click();
+  await expect(page.getByText('not set · template default: {"toString":1}')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('not set · template default: "false"')).toBeVisible();
+  // "false" is text, and true in an `if`: the false button is not the one in effect.
+  await expect(page.getByTitle("In effect: the template's default")).toHaveCount(0);
+  await page.getByRole("button", { name: "Set", exact: true }).last().click();
+  await expect(page.getByRole("textbox", { name: "b", exact: true })).toHaveValue("false");
+});
+
+test("editing a default of several lines keeps its line breaks", async ({ page }) => {
+  await setTemplate(page, "{% set note = note | default('first\\nsecond') %}[{{ note }}]");
+  await pythonReady(page);
+  await page.getByRole("tab", { name: "Variables" }).click();
+  await expect(page.getByText('template default: "first\\nsecond"')).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Set", exact: true }).first().click();
+  const field = page.getByRole("textbox", { name: "note", exact: true });
+  await expect(field).toHaveValue("first\nsecond");
+  await field.press("ControlOrMeta+End");
+  await field.pressSequentially("!");
+  await expect(field).toHaveValue("first\nsecond!");
+  await expect(output(page)).toContainText("second!]");
+});
+
 test("a template that does not parse lists its own variables, not the last valid ones", async ({ page }) => {
   await setTemplate(page, "{{ first_name }}");
   await pythonReady(page);

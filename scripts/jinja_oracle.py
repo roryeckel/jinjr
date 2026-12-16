@@ -2,7 +2,7 @@
 
 Reads one JSON request per line on stdin and writes one JSON response per line.
 Requests are {"template", "context", "continue_final_message"?} or
-{"op": "variables", "template"}.
+{"op": "variables", "template", "context"?, "continue_final_message"?}.
 """
 
 import importlib.util
@@ -33,7 +33,10 @@ for line in sys.stdin:
         continue
     request = json.loads(line)
     if request.get("op") == "variables":
-        response = analysis.variables_json(request["template"])
+        context = request.get("context")
+        response = analysis.variables_json(
+            request["template"], None if context is None else json.dumps(context), request.get("continue_final_message", False)
+        )
     else:
         response = env.render_json(line)
     sys.stdout.write(response.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029") + "\n")

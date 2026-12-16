@@ -3,12 +3,17 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { PYTHON_SETUP_HINT, projectPython } from "../../scripts/python";
 import { renderHfJinja } from "../../src/engines/hfjinja";
-import type { Engine, RenderContext, RenderResult } from "../../src/engines/types";
+import type { Engine, RenderContext, RenderResult, TemplateDefault } from "../../src/engines/types";
 
 const ORACLE = fileURLToPath(new URL("../../scripts/jinja_oracle.py", import.meta.url));
 
 export interface PythonEngine extends Engine {
-  variables(template: string): Promise<{ ok: boolean; variables?: string[]; error?: string }>;
+  /** With a context, also the defaults a render with it uses, and the output of that render (null if it failed). */
+  variables(
+    template: string,
+    context?: RenderContext,
+    continueFinal?: boolean,
+  ): Promise<{ ok: boolean; variables?: string[]; defaults?: Record<string, TemplateDefault>; output?: string | null; error?: string }>;
   renderContinue(template: string, context: RenderContext, field?: string | boolean): Promise<RenderResult>;
   close(): void;
 }
@@ -66,7 +71,7 @@ export function createPythonEngine(): PythonEngine {
     render: (template, context) => ask<RenderResult>({ template, context }),
     renderContinue: (template, context, field = true) =>
       ask<RenderResult>({ template, context, continue_final_message: field }),
-    variables: (template) => ask({ op: "variables", template }),
+    variables: (template, context, continueFinal) => ask({ op: "variables", template, context, continue_final_message: continueFinal }),
     close: () => {
       closing = true;
       child.stdin.end();
