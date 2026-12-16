@@ -4,6 +4,7 @@ import { encodeShare } from "../core/share";
 import { toSaved, toShared } from "../core/workspace";
 import { useStore, type LeftTab, type SideTab } from "../state/store";
 import { BuilderDialog } from "./dialogs/BuilderDialog";
+import { CompareDialog } from "./dialogs/CompareDialog";
 import { ImportDialog } from "./dialogs/ImportDialog";
 import { applyTheme, SettingsDialog } from "./dialogs/SettingsDialog";
 import { InputsPanel } from "./InputsPanel";
@@ -127,8 +128,14 @@ function Header() {
 
   const toggleLeft = (tab: LeftTab) => useStore.setState({ leftTab: leftTab === tab ? null : tab });
   const share = async () => {
-    const url = `${location.origin}${location.pathname}${encodeShare(toShared(useStore.getState().ws))}`;
-    notify((await copyText(url)) ? `Share link copied (${(url.length / 1024).toFixed(1)} KB). It contains the template and inputs.` : "Could not copy the link");
+    const { ws } = useStore.getState();
+    const url = `${location.origin}${location.pathname}${encodeShare(toShared(ws))}`;
+    const contents = !ws.compare
+      ? "the template and inputs"
+      : ws.compare.repo
+        ? `the template and inputs, and names ${ws.compare.repo} to compare with`
+        : `the template, the inputs and “${ws.compare.title}”, which it is compared with`;
+    notify((await copyText(url)) ? `Share link copied (${(url.length / 1024).toFixed(1)} KB). It contains ${contents}.` : "Could not copy the link");
   };
   const nav: { id: LeftTab; label: string; icon: ReactNode }[] = [
     { id: "library", label: "Library", icon: <FolderOpen size={14} /> },
@@ -316,6 +323,7 @@ export function App() {
         />
       </main>
       {dialog === "import" && <ImportDialog onClose={close} />}
+      {dialog === "compare" && <CompareDialog onClose={close} />}
       {dialog === "builder" && <BuilderDialog onClose={close} />}
       {dialog === "settings" && <SettingsDialog onClose={close} />}
       {toast && (

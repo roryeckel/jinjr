@@ -34,7 +34,14 @@ It is a static site. There is no server: templates render in your browser.
 
 - **Capability matrix.** Runs ten kinds of conversation (system prompt, tools, tool calls, reasoning, images, documents, ...) through both engines and shows which work, which fail, which silently drop content and which print a message's list of content parts as raw data instead of its text.
 - **Lints.** Doubled BOS, an ignored generation prompt, history rewriting that breaks prompt caching (prefix stability), `strftime_now`, constructs transformers.js cannot run, and more.
-- **Diff** between engines, with and without the generation prompt, across turns, against the model's other named templates, and against the template before your edits. When the other template reads tools or documents and none are passed, both are rendered with a sample added, and the panel says so.
+- **Diff** between engines, with and without the generation prompt, across turns, and against another template: one of the model's other named templates, the template before your edits, or, with *Compare with…*, a Library model's, a saved one, or one imported by Hub id, file or paste.
+  - Both templates get the inputs you have now, each with its own model's special tokens. A template that comes without any, such as a `.jinja` file, gets the current model's. When either template reads tools or documents and none are passed, both are rendered with a sample added. The panel says which of these applies.
+  - The panel shows both what the two templates write for your inputs and how the templates themselves differ. Prompts that match are said to be the same *for these inputs*: while the templates differ, others can still set them apart.
+  - Both templates are also tried on the ten example conversations (the Matrix tab's), with the variables you have set (each example sets `add_generation_prompt` itself) and a sample added where either template needs one. The panel lists the ones that tell them apart, such as *Reasoning in history* for Nemotron 3 Ultra and Nano; open one to see the difference, or load it as your inputs.
+  - It lists the inputs only one of the two reads, and points out one you pass that the other ignores, such as `medium_effort` for Nemotron 3 Nano. If one side fails to render, its error is shown.
+  - The Jinja files are compared line by line, with or without comments and blank lines.
+  - With a tokenizer loaded in the Tokens tab, both prompts are counted with it.
+  - The compared template is kept across reloads, in saved templates and when you open another model, or a saved template that has none of its own.
 - **Tokens.** Load the model's tokenizer to see token boundaries, ids and the count.
 - **Run.** Send the conversation to a hosted model through OpenRouter with your own key, then append the reply to see how the template formats it on the next turn.
 
@@ -45,7 +52,7 @@ It is a static site. There is no server: templates render in your browser.
 - Switch between a model's named templates in the header. Picking `rag` when no documents are passed, or `tool_use` when no tools are passed, swaps the starting conversation or an unedited example for the matching example, or adds a sample document or tool to a conversation you wrote. Switching away puts back what the switch changed, as long as the conversation has not changed since. Opening another model first does the same, so the sample does not follow you there. A switch leaves variables alone. Edits to a template stay with it when you switch away and come back when you return. A workspace still under the name it was opened with takes the new template's name. The model's templates, edits included, are kept across reloads and in saved templates, but not in share links.
 - Opening a model keeps the conversation and `add_generation_prompt`, takes the model's special tokens, and drops other variables: flags for one model often break the next, even under a name it also reads.
 - A builder that writes a clean, commented template from a few choices (ChatML, header tokens, `[INST]` blocks or turn markers; system prompt, tools, reasoning, BOS).
-- Save templates in the browser, export as `.jinja`, `chat_template.json`, a patched `tokenizer_config.json` or a Python snippet, and share a link that carries the template and inputs in the URL.
+- Save templates in the browser, export as `.jinja`, `chat_template.json`, a patched `tokenizer_config.json` or a Python snippet, and share a link that carries the template and inputs in the URL. A template being compared goes with it: one from the Hub as its repo, name and commit, any other as its text.
 - Eight guided lessons, from the messages loop to tool calls and the generation mask.
 
 **Layout**
@@ -77,8 +84,8 @@ The corpus is downloaded on demand (`pnpm corpus`) and is not part of this repos
 ## Privacy
 
 - Templates and conversations stay in your browser. Saved templates live in IndexedDB, settings in local storage.
-- A share link contains the template and inputs, compressed into the part of the URL after `#`, which browsers do not send to servers.
-- Importing a model or loading a tokenizer contacts `huggingface.co`. Importing a `.gguf` file by URL contacts the host in that URL and asks it for only the start of the file (a server that ignores the request sends all of it). An optional Hugging Face token is sent only to the Hugging Face Hub (`huggingface.co`, `www.huggingface.co`, `hf.co`).
+- A share link contains the template and inputs, compressed into the part of the URL after `#`, which browsers do not send to servers. It also contains the text of a template being compared, unless that came from the Hub. Whoever opens the link sees that text labelled *From a link*, since its title is only what the link says. Opening a link downloads nothing: a compared Hub template is fetched when you press its Load button in the Diff tab.
+- Importing a model, choosing one to compare with or loading a tokenizer contacts `huggingface.co`. Importing a `.gguf` file by URL contacts the host in that URL and asks it for only the start of the file (a server that ignores the request sends all of it). An optional Hugging Face token is sent only to the Hugging Face Hub (`huggingface.co`, `www.huggingface.co`, `hf.co`).
 - Opening the Run tab fetches OpenRouter's public model list. Your key is sent to `openrouter.ai` only when you press Send, along with the conversation and its tools, or with the rendered prompt when you press Send raw prompt.
 
 ## Development

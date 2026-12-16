@@ -50,6 +50,11 @@ export function loadTokenizer(repo: string, revision = "main", token?: string): 
   return loading;
 }
 
+/** How many tokens a rendered prompt is, as apply_chat_template(tokenize=True) counts them. */
+export function countTokens(loaded: LoadedTokenizer, text: string): number {
+  return loaded.tokenizer.encode(text, { add_special_tokens: false }).ids.length;
+}
+
 export function encode(loaded: LoadedTokenizer, text: string, addSpecialTokens: boolean): TokenPiece[] {
   const { ids } = loaded.tokenizer.encode(text, { add_special_tokens: addSpecialTokens });
   return ids.map((id) => {

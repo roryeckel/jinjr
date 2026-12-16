@@ -5,23 +5,19 @@ import { HubError, maybeUnescape, parseRepoId, parseTemplateFile, searchModels, 
 import { useStore } from "../../state/store";
 import { normalizeNewlines } from "../../core/lexer";
 import { Badge, Button, cx, Dialog, inputClass, Tabs, textareaClass, Toggle } from "../kit";
-import { loadRepo } from "../left/LibraryPanel";
+import { fetchRepo, openImported } from "../left/LibraryPanel";
 
 type Source = "hub" | "file" | "paste";
 
-function useBundle(onDone: () => void) {
-  return (bundle: TemplateBundle) => {
-    const state = useStore.getState();
-    state.openBundle(bundle);
-    const extra = bundle.templates.length > 1 ? ` (${bundle.templates.length} templates; pick one in the header)` : "";
-    state.notify(`Template loaded${extra}`);
-    onDone();
-  };
+interface SourceProps {
+  /** Takes the templates that were read. */
+  accept(bundle: TemplateBundle): void;
+  /** What the button that takes them says. */
+  action: string;
 }
 
-function HubTab({ onDone }: { onDone(): void }) {
+export function HubTab({ accept, action }: SourceProps) {
   const hfToken = useStore((s) => s.hfToken);
-  const accept = useBundle(onDone);
   const [text, setText] = useState("");
   const [hits, setHits] = useState<ModelHit[]>([]);
   const [busy, setBusy] = useState(false);
@@ -58,9 +54,9 @@ function HubTab({ onDone }: { onDone(): void }) {
       }
       const target = repo ? { repo, revision: undefined } : parsed;
       if (!target) return;
-      const failure = await loadRepo(target.repo, target.revision);
-      if (failure) setError(failure);
-      else onDone();
+      const found = await fetchRepo(target.repo, target.revision);
+      if (typeof found === "string") setError(found);
+      else accept(found);
     } catch (err) {
       setError(err instanceof HubError ? err.message : (err as Error).message);
     } finally {
@@ -79,7 +75,7 @@ function HubTab({ onDone }: { onDone(): void }) {
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
-        <Button type="submit" variant="primary" disabled={busy || (!parsed && !isGguf)}>{busy ? "Loading…" : "Import"}</Button>
+        <Button type="submit" variant="primary" disabled={busy || (!parsed && !isGguf)}>{busy ? "Loading…" : action}</Button>
       </form>
       <p className="text-[11.5px] text-muted">
         Add <code className="font-mono">@revision</code> for a branch or commit. Reads chat_template.jinja, additional_chat_templates/ and tokenizer_config.json with the same precedence as transformers. For a .gguf URL only the file header is downloaded.
@@ -102,8 +98,7 @@ function HubTab({ onDone }: { onDone(): void }) {
   );
 }
 
-function FileTab({ onDone }: { onDone(): void }) {
-  const accept = useBundle(onDone);
+export function FileTab({ accept }: Pick<SourceProps, "accept">) {
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState(false);
@@ -141,8 +136,7 @@ function FileTab({ onDone }: { onDone(): void }) {
   );
 }
 
-function PasteTab({ onDone }: { onDone(): void }) {
-  const accept = useBundle(onDone);
+export function PasteTab({ accept, action }: SourceProps) {
   const [text, setText] = useState("");
   const [decode, setDecode] = useState(true);
   const asTyped = normalizeNewlines(text);
@@ -186,7 +180,7 @@ function PasteTab({ onDone }: { onDone(): void }) {
             })
           }
         >
-          Use this template
+          {action}
         </Button>
       </div>
     </div>
@@ -195,6 +189,10 @@ function PasteTab({ onDone }: { onDone(): void }) {
 
 export function ImportDialog({ onClose }: { onClose(): void }) {
   const [source, setSource] = useState<Source>("hub");
+  const accept = (bundle: TemplateBundle) => {
+    openImported(bundle);
+    onClose();
+  };
   return (
     <Dialog title="Import a chat template" onClose={onClose}>
       <Tabs<Source>
@@ -207,9 +205,9 @@ export function ImportDialog({ onClose }: { onClose(): void }) {
           { id: "paste", label: "Paste" },
         ]}
       />
-      {source === "hub" && <HubTab onDone={onClose} />}
-      {source === "file" && <FileTab onDone={onClose} />}
-      {source === "paste" && <PasteTab onDone={onClose} />}
+      {source === "hub" && <HubTab accept={accept} action="Import" />}
+      {source === "file" && <FileTab accept={accept} />}
+      {source === "paste" && <PasteTab accept={accept} action="Use this template" />}
       <p className="mt-3 border-t border-line pt-2 text-[11.5px] text-faint">Your current messages and variables are kept; only the template and its special tokens change.</p>
     </Dialog>
   );

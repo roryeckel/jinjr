@@ -19,6 +19,8 @@ export interface NamedTemplate {
 export interface TemplateBundle {
   repo?: string;
   revision?: string;
+  /** The commit the Hub answered for, when it says. */
+  commit?: string;
   templates: NamedTemplate[];
   /** bos_token, eos_token, pad_token, unk_token, … as plain strings. */
   specialTokens: Record<string, string>;
@@ -42,7 +44,8 @@ export class HubError extends Error {
 }
 
 const HUB = "https://huggingface.co";
-const TOKEN_KEYS = ["bos_token", "eos_token", "pad_token", "unk_token", "sep_token", "cls_token", "mask_token"];
+/** The special tokens transformers passes to every template by these names. */
+export const TOKEN_KEYS = ["bos_token", "eos_token", "pad_token", "unk_token", "sep_token", "cls_token", "mask_token"];
 
 function emptyBundle(): TemplateBundle {
   return { templates: [], specialTokens: {}, addBosToken: null, addedTokens: [], hasTokenizerJson: false, notes: [] };
@@ -119,10 +122,11 @@ function sortTemplates(bundle: TemplateBundle): void {
   bundle.templates.sort((a, b) => Number(b.name === "default") - Number(a.name === "default"));
 }
 
-/** Parses the answer of `/api/models/{id}?expand[]=config&expand[]=gguf&expand[]=siblings`. */
+/** Parses the answer of `/api/models/{id}?expand[]=config&expand[]=gguf&expand[]=siblings&expand[]=sha`. */
 export function parseModelInfo(info: Record<string, any>): TemplateBundle {
   const bundle = emptyBundle();
   bundle.repo = typeof info.id === "string" ? info.id : undefined;
+  if (typeof info.sha === "string") bundle.commit = info.sha;
   const config = info.config ?? {};
   if (config.tokenizer_config) merge(bundle, parseTokenizerConfig(config.tokenizer_config));
   if (config.processor_config?.chat_template) {
@@ -241,7 +245,7 @@ async function fetchRepoFile(repo: string, file: string, opts: HubOptions, denie
 export async function importFromHub(repo: string, opts: HubOptions = {}): Promise<TemplateBundle> {
   // The same endpoint answers for a branch, tag or commit under /revision/.
   const at = opts.revision ? `/revision/${encodeURIComponent(opts.revision)}` : "";
-  const url = `${HUB}/api/models/${repo}${at}?expand[]=config&expand[]=gguf&expand[]=siblings`;
+  const url = `${HUB}/api/models/${repo}${at}?expand[]=config&expand[]=gguf&expand[]=siblings&expand[]=sha`;
   const info = await (await hubFetch(url, opts)).json();
   // The API can also answer rate-limit errors with a 200.
   if (info.error) throw new HubError(String(info.error), 429, Number(info.retryAfter) || undefined);

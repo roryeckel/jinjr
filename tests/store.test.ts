@@ -215,3 +215,60 @@ describe("after a reload", () => {
     expect(store.getState().templateSwitch).toBeNull();
   });
 });
+
+describe("the loaded tokenizer", () => {
+  const tokenizer = { repo: "acme/model" } as never;
+
+  it("stays loaded while the model does, and goes with it", () => {
+    open();
+    store.setState({ tokenizer });
+    store.getState().switchTemplate("rag");
+    open();
+    expect(store.getState().tokenizer).toBe(tokenizer);
+    store.getState().openBundle({ ...modelBundle(), revision: "v2" });
+    expect(store.getState().tokenizer).toBeNull();
+    store.setState({ tokenizer });
+    open("acme/next");
+    expect(store.getState().tokenizer).toBeNull();
+  });
+});
+
+describe("a comparison", () => {
+  const compare = { title: "acme/other", repo: "acme/other", templateName: "default", templates: [], specialTokens: {} };
+
+  it("is kept when a lesson starts and a model is opened during it", () => {
+    store.getState().patchWs({ compare });
+    const before = ws();
+    store.setState({ lessonId: "loop", lessonBackup: before });
+    store.getState().replaceWs({ ...defaultWorkspace(), name: "Lesson" }, { lesson: true });
+    open();
+    expect(store.getState().lessonId).toBeNull();
+    expect(ws().compare).toEqual(compare);
+  });
+
+  it("chosen or removed during a lesson is still so after it", () => {
+    for (const chosen of [compare, null]) {
+      const before = { ...ws(), compare: chosen ? null : compare };
+      store.setState({ ws: before, lessonId: "loop", lessonBackup: before });
+      store.getState().replaceWs({ ...defaultWorkspace(), name: "Lesson" }, { lesson: true });
+      store.getState().patchWs({ compare: chosen });
+      store.getState().replaceWs(before);
+      expect(store.getState().lessonBackup).toBeNull();
+      expect(ws()).toEqual({ ...before, compare: chosen });
+    }
+  });
+
+  it("in a share link opens the Diff tab on it, and is kept across a reload", async () => {
+    location.hash = encodeShare(toShared({ ...defaultWorkspace(), compare }));
+    try {
+      store = await load();
+    } finally {
+      location.hash = "";
+    }
+    expect(store.getState()).toMatchObject({ sideTab: "diff", diff: { mode: "template" }, ws: { compare } });
+    store.getState().patchWs({ name: "Changed" });
+    saved();
+    store = await load();
+    expect(store.getState()).toMatchObject({ sideTab: "explain", diff: { mode: "engines" }, ws: { compare } });
+  });
+});

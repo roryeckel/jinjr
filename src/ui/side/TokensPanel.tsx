@@ -1,7 +1,7 @@
 /** The rendered prompt as the model's tokenizer sees it. */
 import { useEffect, useMemo, useState } from "react";
-import { encode, loadTokenizer, type LoadedTokenizer, type TokenPiece } from "../../tokenizer/tokenize";
-import { useActiveResult, useStore } from "../../state/store";
+import { encode, loadTokenizer, type TokenPiece } from "../../tokenizer/tokenize";
+import { tokenizerKey, tokenizerRepoOf, useActiveResult, useStore } from "../../state/store";
 import { Badge, Button, cx, Empty, inputClass, Toggle } from "../kit";
 
 const MAX_SHOWN = 4000;
@@ -9,26 +9,29 @@ const MAX_SHOWN = 4000;
 export function TokensPanel() {
   const { result } = useActiveResult();
   const source = useStore((s) => s.ws.source);
-  const tokenizerRepo = useStore((s) => s.ws.tokenizer.repo);
+  const tokenizerRepo = useStore((s) => tokenizerRepoOf(s.ws));
   const hfToken = useStore((s) => s.hfToken);
-  const [repo, setRepo] = useState(tokenizerRepo ?? source?.repo ?? "");
-  const [loaded, setLoaded] = useState<LoadedTokenizer | null>(null);
+  const [repo, setRepo] = useState(tokenizerRepo ?? "");
+  // In the store, so it stays loaded in other tabs and the Diff tab can count with it.
+  const loaded = useStore((s) => s.tokenizer);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [addSpecial, setAddSpecial] = useState(false);
   const [showIds, setShowIds] = useState(false);
 
   useEffect(() => {
-    setRepo(tokenizerRepo ?? source?.repo ?? "");
-    setLoaded(null);
+    setRepo(tokenizerRepo ?? "");
     setError(null);
-  }, [tokenizerRepo, source?.repo]);
+  }, [tokenizerRepo]);
 
   const load = async () => {
     setBusy(true);
     setError(null);
+    const wanted = tokenizerKey(useStore.getState().ws);
     try {
-      setLoaded(await loadTokenizer(repo.trim(), source?.repo === repo.trim() ? (source.revision ?? "main") : "main", hfToken || undefined));
+      const tokenizer = await loadTokenizer(repo.trim(), source?.repo === repo.trim() ? (source.revision ?? "main") : "main", hfToken || undefined);
+      // Unless another model was opened while it downloaded.
+      if (tokenizerKey(useStore.getState().ws) === wanted) useStore.setState({ tokenizer });
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -85,7 +88,7 @@ export function TokensPanel() {
           title="Off is what apply_chat_template(tokenize=True) does. Turn it on to see what happens when you tokenize the rendered string yourself."
         />
         <Toggle checked={showIds} onChange={setShowIds} label="Show ids" />
-        <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setLoaded(null)}>Change</Button>
+        <Button size="sm" variant="ghost" className="ml-auto" onClick={() => useStore.setState({ tokenizer: null })}>Change</Button>
       </div>
       {bosCount > 1 && (
         <p className="shrink-0 border-b border-line bg-warn-soft px-3 py-1.5 text-[12px] text-warn">

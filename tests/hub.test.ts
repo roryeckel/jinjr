@@ -61,7 +61,7 @@ describe("importing from the Hub", () => {
   it("asks the plain model endpoint when no revision is given", async () => {
     const hub = fakeHub({ "/api/models/acme/chat?": () => json(info) });
     await importFromHub("acme/chat", { fetch: hub.fetch });
-    expect(hub.asked[0]).toBe("https://huggingface.co/api/models/acme/chat?expand[]=config&expand[]=gguf&expand[]=siblings");
+    expect(hub.asked[0]).toBe("https://huggingface.co/api/models/acme/chat?expand[]=config&expand[]=gguf&expand[]=siblings&expand[]=sha");
   });
 
   it("says a repo is gated instead of claiming it has no template", async () => {
