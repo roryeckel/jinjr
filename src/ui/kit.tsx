@@ -204,7 +204,8 @@ export function Pane({
         )}
         onPointerDown={mover?.grab}
       >
-        {mover && <div data-pane-handle className="-mx-1.5 touch-none max-lg:hidden">{mover.handle}</div>}
+        {/* In the header's own left padding, and taking back the gap after it: the handle leaves the title and the controls exactly the room they had. */}
+        {mover && <div data-pane-handle className="-mr-2 -ml-2.5 w-2.5 touch-none max-lg:hidden">{mover.handle}</div>}
         <h2
           className={cx(
             "mr-auto flex h-7 min-w-0 items-center gap-2 text-[11px] font-semibold tracking-wider whitespace-nowrap text-muted uppercase",

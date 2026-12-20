@@ -365,11 +365,12 @@ export function PaneLayout({ panes }: { panes: Record<PaneId, ReactNode> }) {
   /** The control before a pane's title: a grip to drag, and a menu of the same moves for the keyboard. */
   const handle = (pane: PaneId) => (
     <Menu
-      label={<GripVertical size={13} />}
+      label={<GripVertical size={12} className="shrink-0" />}
       button={{
         variant: "ghost",
         size: "sm",
-        className: "!w-5 cursor-grab !px-0 !text-faint hover:!text-ink",
+        // As wide as the header's padding, which is where it sits (see Pane).
+        className: "!w-2.5 cursor-grab !rounded-sm !px-0 !text-faint hover:!text-ink",
         "aria-label": `Move the ${TITLES[pane]} pane`,
         title: "Drag to move this pane. Click for places to put it.",
       }}
