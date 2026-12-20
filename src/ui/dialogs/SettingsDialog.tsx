@@ -1,5 +1,6 @@
 import { useStore, type Theme } from "../../state/store";
 import { Button, cx, Dialog, inputClass } from "../kit";
+import { usePaneReset } from "../PaneLayout";
 
 export function applyTheme(theme: Theme) {
   const dark = theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -24,6 +25,7 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
   const hfToken = useStore((s) => s.hfToken);
   const openRouterKey = useStore((s) => s.openRouterKey);
   const setSetting = useStore((s) => s.setSetting);
+  const resetPanes = usePaneReset();
   return (
     <Dialog title="Settings" onClose={onClose}>
       <div className="space-y-4">
@@ -36,6 +38,15 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
               </Button>
             ))}
           </div>
+        </div>
+        <div>
+          <span className="mb-1 block text-[12px] font-semibold">Layout</span>
+          <Button disabled={!resetPanes} onClick={() => resetPanes?.()}>Reset the layout</Button>
+          <span className="mt-1 block text-[11.5px] text-muted">
+            {resetPanes
+              ? "Puts all four panes back where they started. Dividers that are still there keep their sizes: double-click one to put it back."
+              : "The panes are where they started. On a wide screen, drag one by its header to move it."}
+          </span>
         </div>
         <Secret
           label="Hugging Face token"

@@ -52,13 +52,23 @@ It is a static site. There is no server: templates render in your browser.
 - Switch between a model's named templates in the header. Picking `rag` when no documents are passed, or `tool_use` when no tools are passed, swaps the starting conversation or an unedited example for the matching example, or adds a sample document or tool to a conversation you wrote. Switching away puts back what the switch changed, as long as the conversation has not changed since. Opening another model first does the same, so the sample does not follow you there. A switch leaves variables alone. Edits to a template stay with it when you switch away and come back when you return. A workspace still under the name it was opened with takes the new template's name. The model's templates, edits included, are kept across reloads and in saved templates, but not in share links.
 - Opening a model keeps the conversation and `add_generation_prompt`, takes the model's special tokens, and drops other variables: flags for one model often break the next, even under a name it also reads.
 - A builder that writes a clean, commented template from a few choices (ChatML, header tokens, `[INST]` blocks or turn markers; system prompt, tools, reasoning, BOS).
+- Copy the template or the output with the button in its pane's header.
 - Save templates in the browser, export as `.jinja`, `chat_template.json`, a patched `tokenizer_config.json` or a Python snippet, and share a link that carries the template and inputs in the URL. A template being compared goes with it: one from the Hub as its repo, name and commit, any other as its text.
 - Eight guided lessons, from the messages loop to tool calls and the generation mask.
 
 **Layout**
 
-- Drag the dividers between panes to resize them: one between the top and bottom rows, one in each row, and one beside the side panel. A double click puts a divider back, and the arrow keys move a focused one. The layout is kept in the browser.
-- On a phone or a narrow window the panes stack, each as tall as its content, up to most of the screen.
+- Drag the dividers between panes to resize them: one between each pair of neighbours, and one beside the side panel. A double click puts a divider back, and the arrow keys move a focused one. The layout is kept in the browser.
+- Drag a pane by its header to move it. The place it will take is shown while you hold it:
+  - on the middle of another pane, the two swap;
+  - on an edge of another pane, it takes that half of the pane's place;
+  - on an edge of the workspace, it takes that whole side, such as the template at full height on the left.
+
+  Escape gives the drag up. The grip before a pane's title opens a menu for the keyboard: swap with another pane, move to a whole side, or reset the layout. Placing a pane on the edge of a single other pane needs a pointer. Settings has the same reset. It puts the panes back; a divider that was there all along keeps the size you gave it, while one that a move took away starts again at its usual size.
+- With three or four panes in one row, each can be made narrower than a pane normally can. In a pane made very small, header controls that wrap onto many rows scroll, so that they never take more than half of it.
+- Only one thing is dragged at a time. A second finger does not start a second drag, and taking up a divider while a pane is held lets go of the pane.
+- On a touchscreen, drag a pane by its grip or its title in any direction. From an empty part of its header, start sideways: a swipe up or down there scrolls the header's controls.
+- On a phone or a narrow window the panes stack in their usual order, whatever the arrangement, each as tall as its content, up to most of the screen.
 - The GitHub mark in the header opens this repository.
 
 ## How the trace works

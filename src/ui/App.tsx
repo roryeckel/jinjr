@@ -1,4 +1,4 @@
-import { BookOpen, ChevronDown, FolderOpen, GraduationCap, Link2, Save, Settings as SettingsIcon, Upload, Wand2, X } from "lucide-react";
+import { BookOpen, ChevronDown, Copy, FolderOpen, GraduationCap, Link2, Save, Settings as SettingsIcon, Upload, Wand2, X } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { encodeShare } from "../core/share";
 import { toSaved, toShared } from "../core/workspace";
@@ -13,6 +13,7 @@ import { LearnPanel } from "./left/LearnPanel";
 import { LibraryPanel, useSaveCurrent } from "./left/LibraryPanel";
 import { ReferencePanel } from "./left/ReferencePanel";
 import { EngineBanner, OutputView } from "./OutputView";
+import { PaneLayout } from "./PaneLayout";
 import { DiffPanel } from "./side/DiffPanel";
 import { ExplainPanel } from "./side/ExplainPanel";
 import { LintsPanel, useLints } from "./side/LintsPanel";
@@ -232,8 +233,31 @@ function SideTools() {
   );
 }
 
-/** Holds a pane that a component renders itself. */
-const SLOT = "min-h-0 min-w-0 lg:[&>section]:h-full";
+function TemplatePane() {
+  const lintRange = useStore((s) => s.lintRange);
+  const notify = useStore((s) => s.notify);
+  return (
+    <Pane
+      title="Template"
+      actions={
+        <>
+          <span className="text-[11.5px] text-faint">Jinja2 · hover for docs</span>
+          <IconButton
+            label="Copy template"
+            onClick={async () => notify((await copyText(useStore.getState().ws.template)) ? "Template copied" : "Could not copy")}
+          >
+            <Copy size={13} />
+          </IconButton>
+        </>
+      }
+    >
+      <TemplateEditor lintRange={lintRange} />
+    </Pane>
+  );
+}
+
+/** The workspace's panes. They start with the template beside the output and the inputs beside the tools, which is also the order they stack in on a narrow screen. */
+const PANES = { template: <TemplatePane />, output: <OutputView />, inputs: <InputsPanel />, tools: <SideTools /> };
 
 const LEFT_TITLES: Record<LeftTab, string> = { library: "Library", learn: "Learn", reference: "Reference" };
 
@@ -242,7 +266,6 @@ export function App() {
   const dialog = useStore((s) => s.dialog);
   const toast = useStore((s) => s.toast);
   const theme = useStore((s) => s.theme);
-  const lintRange = useStore((s) => s.lintRange);
   const close = () => useStore.setState({ dialog: null });
 
   useEffect(() => {
@@ -284,42 +307,7 @@ export function App() {
               </Pane>
             )
           }
-          // Template beside output, inputs beside tools: also the order they stack in on a narrow screen.
-          second={
-            <Split
-              id="rows"
-              axis="y"
-              label="the top and bottom rows"
-              initial={0.55}
-              min={110}
-              first={
-                <Split
-                  id="columns-top"
-                  axis="x"
-                  label="the template and the output"
-                  initial={0.5}
-                  min={280}
-                  first={
-                    <Pane title="Template" actions={<span className="text-[11.5px] text-faint">Jinja2 · hover for docs</span>}>
-                      <TemplateEditor lintRange={lintRange} />
-                    </Pane>
-                  }
-                  second={<div className={SLOT}><OutputView /></div>}
-                />
-              }
-              second={
-                <Split
-                  id="columns-bottom"
-                  axis="x"
-                  label="the inputs and the tools"
-                  initial={0.5}
-                  min={280}
-                  first={<div className={SLOT}><InputsPanel /></div>}
-                  second={<div className={SLOT}><SideTools /></div>}
-                />
-              }
-            />
-          }
+          second={<PaneLayout panes={PANES} />}
         />
       </main>
       {dialog === "import" && <ImportDialog onClose={close} />}

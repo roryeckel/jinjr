@@ -6,10 +6,11 @@
  * as its content, so the bar and the split disappear (`display: contents`).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { beginDrag } from "./drag";
 import { cx } from "./kit";
 
 /** Width of the bar, which is also the gap between panes. */
-const BAR = 8;
+export const BAR = 8;
 const LAYOUT_KEY = "jinjr:layout";
 
 function readLayout(): Record<string, unknown> {
@@ -21,7 +22,8 @@ function readLayout(): Record<string, unknown> {
   }
 }
 
-function writeLayout(id: string, size: number | null) {
+/** Saves the size of the split called `id`, or with null forgets it. */
+export function writeLayout(id: string, size: number | null) {
   try {
     const layout = readLayout();
     if (size === null) delete layout[id];
@@ -29,6 +31,34 @@ function writeLayout(id: string, size: number | null) {
     localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
   } catch {
     // storage full or unavailable: the layout lasts for this visit only
+  }
+}
+
+/** The share of its room each split now drawn gives its first region, by name. */
+const drawn = new Map<string, number>();
+
+/**
+ * The share of its room the split called `id` is asked to give its first region: the one it has
+ * now if it is drawn, else the one saved for it, else null. The least sizes of its regions can
+ * make it be drawn otherwise.
+ */
+export function givenShare(id: string): number | null {
+  const live = drawn.get(id);
+  if (live !== undefined) return live;
+  const stored = readLayout()[id];
+  return typeof stored === "number" && Number.isFinite(stored) && stored > 0 && stored < 1 ? stored : null;
+}
+
+/** Forgets every saved size whose name `gone` picks out. */
+export function forgetLayout(gone: (id: string) => boolean) {
+  try {
+    const layout = readLayout();
+    const ids = Object.keys(layout).filter(gone);
+    if (!ids.length) return;
+    for (const id of ids) delete layout[id];
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+  } catch {
+    // storage unavailable: there is nothing to forget
   }
 }
 
@@ -63,9 +93,11 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
   // The size as of the last pointer or key event. A release can arrive before
   // the render of the move just before it, so this, not `size`, is what is saved.
   const latest = useRef(size);
-  /** While a drag is on: where on the bar it was grabbed, and the size it started from. */
-  const drag = useRef<{ grab: number; from: number } | null>(null);
+  /** While a drag is on: where on the bar it was grabbed, the size it started from, and the pointer that holds the bar. */
+  const drag = useRef<{ grab: number; from: number; pointer: number; bar: HTMLElement } | null>(null);
   const [dragging, setDragging] = useState(false);
+  /** While a drag is on: tells the page it is over. */
+  const release = useRef<(() => void) | null>(null);
   /** As laid out, in percent: the first region's share of the space, and the least and most it can have. */
   const [shown, setShown] = useState<{ now: number; least: number; most: number } | null>(null);
   const x = axis === "x";
@@ -110,6 +142,10 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
     const ended = drag.current;
     if (!ended) return;
     drag.current = null;
+    release.current?.();
+    release.current = null;
+    // Ended from outside (another drag began, the bar went away), the pointer may still be held to the bar.
+    if (ended.bar.hasPointerCapture(ended.pointer)) ended.bar.releasePointerCapture(ended.pointer);
     setDragging(false);
     // A click on the bar without a move is not a choice of size.
     if (latest.current !== ended.from) writeLayout(id, latest.current);
@@ -119,17 +155,14 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
     if (!open) stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
-  // While dragging, the pointer keeps its resize shape and selects no text wherever it goes.
+  // A split taken away mid-drag (the panes rearranged, the window made narrow) no longer has a drag to end.
+  useEffect(() => () => release.current?.(), []);
+  // What this split is asked for, for whoever works out where the panes would be drawn.
   useEffect(() => {
-    if (!dragging) return;
-    const { cursor, userSelect } = document.body.style;
-    document.body.style.cursor = x ? "col-resize" : "row-resize";
-    document.body.style.userSelect = "none";
-    return () => {
-      document.body.style.cursor = cursor;
-      document.body.style.userSelect = userSelect;
-    };
-  }, [dragging, x]);
+    if (fixed) return;
+    drawn.set(id, size);
+    return () => void drawn.delete(id);
+  }, [id, size, fixed]);
   // Screen readers are told where the bar is, not where it was asked to be. Measured once
   // before the first paint too: the observer reports a frame later, and until then the bar
   // would announce made-up limits of 0 and 100.
@@ -146,20 +179,29 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
     observer.observe(root.current);
     observer.observe(firstRegion.current);
     return () => observer.disconnect();
+    // The limits change when the panes on either side do.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, x]);
+  }, [open, x, minFirst, minSecond]);
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    // One drag at a time: a second finger does not start another.
+    if (event.button !== 0 || !event.isPrimary) return;
     // A drag is not a reason to take the keyboard away from the editor, or to select text.
     event.preventDefault();
     const bar = event.currentTarget.getBoundingClientRect();
-    drag.current = { grab: x ? event.clientX - bar.left : event.clientY - bar.top, from: latest.current };
+    // While it lasts, the pointer keeps its resize shape and selects no text wherever it goes.
+    release.current = beginDrag(stop, x ? "col-resize" : "row-resize");
+    drag.current = { grab: x ? event.clientX - bar.left : event.clientY - bar.top, from: latest.current, pointer: event.pointerId, bar: event.currentTarget };
     event.currentTarget.setPointerCapture(event.pointerId);
     setDragging(true);
   };
+  /** Whether an event is from the pointer that holds the bar: another finger on it moves and ends nothing. */
+  const holds = (event: PointerEvent<HTMLDivElement>) => drag.current?.pointer === event.pointerId;
+  const onPointerEnd = (event: PointerEvent<HTMLDivElement>) => {
+    if (holds(event)) stop();
+  };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (!drag.current || !root.current) return;
+    if (!drag.current || !holds(event) || !root.current) return;
     const box = root.current.getBoundingClientRect();
     moveTo((x ? event.clientX - box.left : event.clientY - box.top) - drag.current.grab);
   };
@@ -210,9 +252,9 @@ export function Split({ id, axis, label, initial, fixed = false, min, first, sec
           )}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
-          onPointerUp={stop}
-          onPointerCancel={stop}
-          onLostPointerCapture={stop}
+          onPointerUp={onPointerEnd}
+          onPointerCancel={onPointerEnd}
+          onLostPointerCapture={onPointerEnd}
           onDoubleClick={reset}
           onKeyDown={onKeyDown}
         >
