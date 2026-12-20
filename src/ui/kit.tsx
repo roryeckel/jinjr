@@ -82,7 +82,7 @@ export function Tabs<T extends string>({
           aria-selected={item.id === value}
           onClick={() => onChange(item.id)}
           className={cx(
-            "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors @max-sm:px-1.5",
+            "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors @max-2xl:px-2 @max-sm:px-1.5",
             item.id === value ? "bg-accent-soft text-accent" : "text-muted hover:bg-sunken hover:text-ink",
           )}
         >
@@ -195,7 +195,7 @@ export function Pane({
       */}
       <header
         className={cx(
-          "@container flex min-h-9 shrink-0 flex-wrap items-center justify-end gap-x-2 border-b border-line px-2.5 py-[2.5px]",
+          "@container flex min-h-9 shrink-0 flex-wrap items-center justify-end gap-x-2 border-b border-line px-2.5 py-[2.5px] @max-2xl:gap-x-1.5",
           // In a pane made small, controls that wrap onto many rows must not push its content out: they scroll instead.
           "lg:max-h-1/2 lg:overflow-y-auto",
           // Wide screens only: stacked panes are not moved. A finger still scrolls the controls up and down;
@@ -205,7 +205,7 @@ export function Pane({
         onPointerDown={mover?.grab}
       >
         {/* In the header's own left padding, and taking back the gap after it: the handle leaves the title and the controls exactly the room they had. */}
-        {mover && <div data-pane-handle className="-mr-2 -ml-2.5 w-2.5 touch-none max-lg:hidden">{mover.handle}</div>}
+        {mover && <div data-pane-handle className="-ml-2.5 w-6 shrink-0 touch-none max-lg:hidden">{mover.handle}</div>}
         <h2
           className={cx(
             "mr-auto flex h-7 min-w-0 items-center gap-2 text-[11px] font-semibold tracking-wider whitespace-nowrap text-muted uppercase",

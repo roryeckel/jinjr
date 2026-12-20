@@ -880,16 +880,18 @@ test("pane headers stay on one row while their controls fit", async ({ page }) =
   await page.locator("header").getByRole("button", { name: "Library", exact: true }).click();
   const heights = await Promise.all(["Inputs", "Tools"].map(async (title) => (await pane(page, title).locator("header").boundingBox())!.height));
   expect(heights[0]).toBe(heights[1]);
-  // The handle for moving a pane sits in the header's padding and takes no room from the title or the controls:
-  // the title starts where it does in a pane that has no handle.
+  // The handle for moving a pane is the size of the handle on a message (24 pixels), and takes exactly that
+  // room: it is pulled 10 pixels into the header's padding, so the title starts 24 + 8 - 10 pixels further in
+  // than it does in a pane that has no handle. No more than that, so the controls still fit on one row.
   const indent = async (title: string) => {
     const header = (await pane(page, title).locator("> header").boundingBox())!;
     return (await pane(page, title).locator("> header > h2").boundingBox())!.x - header.x;
   };
   await page.locator("header").getByRole("button", { name: "Library", exact: true }).click();
   const plain = await indent("Library");
-  for (const title of ["Template", "Output", "Inputs", "Tools"]) expect(await indent(title)).toBe(plain);
-  await expect(page.getByRole("button", { name: "Move the Tools pane" })).toBeVisible();
+  const handle = (await page.getByRole("button", { name: "Move the Tools pane" }).boundingBox())!;
+  expect(handle.width).toBe(24);
+  for (const title of ["Template", "Output", "Inputs", "Tools"]) expect(await indent(title)).toBe(plain + handle.width + 8 - 10);
 });
 
 /** Presses the mouse on a pane's title and moves it to a point across another pane (or the same one), each from 0 to 1. */
