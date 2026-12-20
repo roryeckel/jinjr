@@ -1,12 +1,15 @@
 /** Small shared interface pieces. */
 import { X } from "lucide-react";
 import {
+  createContext,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
   type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -79,7 +82,7 @@ export function Tabs<T extends string>({
           aria-selected={item.id === value}
           onClick={() => onChange(item.id)}
           className={cx(
-            "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors @max-sm:px-1.5",
+            "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors @max-2xl:px-2 @max-sm:px-1.5",
             item.id === value ? "bg-accent-soft text-accent" : "text-muted hover:bg-sunken hover:text-ink",
           )}
         >
@@ -154,6 +157,13 @@ export function Toggle({
   );
 }
 
+/** Makes the panes inside it movable: a press on a pane's header goes to `grab`, and `handle` is drawn before its title. */
+export interface PaneMover {
+  grab(event: ReactPointerEvent<HTMLElement>): void;
+  handle: ReactNode;
+}
+export const PaneMoverContext = createContext<PaneMover | null>(null);
+
 /** A titled region of the workspace. */
 export function Pane({
   title,
@@ -166,6 +176,7 @@ export function Pane({
   children: ReactNode;
   className?: string;
 }) {
+  const mover = useContext(PaneMoverContext);
   return (
     // On narrow screens a pane is as tall as its content, up to most of the screen (measured with the
     // browser's bars showing, so it does not change size as they hide), and its content scrolls beyond that.
@@ -182,8 +193,25 @@ export function Pane({
         itself for this (`@container`); the whole pane does not, because that would
         confine the editor's tooltips to the pane in some browsers.
       */}
-      <header className="@container flex min-h-9 shrink-0 flex-wrap items-center justify-end gap-x-2 border-b border-line px-2.5 py-[2.5px]">
-        <h2 className="mr-auto flex h-7 min-w-0 items-center gap-2 text-[11px] font-semibold tracking-wider whitespace-nowrap text-muted uppercase">
+      <header
+        className={cx(
+          "@container flex min-h-9 shrink-0 flex-wrap items-center justify-end gap-x-2 border-b border-line px-2.5 py-[2.5px] @max-2xl:gap-x-1.5",
+          // In a pane made small, controls that wrap onto many rows must not push its content out: they scroll instead.
+          "lg:max-h-1/2 lg:overflow-y-auto",
+          // Wide screens only: stacked panes are not moved. A finger still scrolls the controls up and down;
+          // on the handle and the title it only ever moves the pane.
+          mover && "lg:cursor-grab lg:touch-pan-y",
+        )}
+        onPointerDown={mover?.grab}
+      >
+        {/* In the header's own left padding, and taking back the gap after it: the handle leaves the title and the controls exactly the room they had. */}
+        {mover && <div data-pane-handle className="-ml-2.5 w-6 shrink-0 touch-none max-lg:hidden">{mover.handle}</div>}
+        <h2
+          className={cx(
+            "mr-auto flex h-7 min-w-0 items-center gap-2 text-[11px] font-semibold tracking-wider whitespace-nowrap text-muted uppercase",
+            mover && "lg:touch-none",
+          )}
+        >
           {title}
         </h2>
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-1.5 @max-sm:contents">{actions}</div>
@@ -251,10 +279,13 @@ export function Menu({
   label,
   children,
   align = "left",
+  button,
 }: {
   label: ReactNode;
   children: (close: () => void) => ReactNode;
   align?: "left" | "right";
+  /** How the button looks and what it is called, when not a plain labelled button. */
+  button?: ButtonProps;
 }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);
@@ -318,7 +349,7 @@ export function Menu({
   };
   return (
     <div ref={anchor} className="relative">
-      <Button aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <Button {...button} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         {label}
       </Button>
       {open &&

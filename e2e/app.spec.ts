@@ -530,6 +530,21 @@ test("a share link restores the template and inputs", async ({ page, context }) 
   await expect(output(fresh)).toContainText("USER: And at sunset?");
 });
 
+test("the template and the output each have a copy button", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const template = "{% for m in messages %}{{ m.role | upper }}: {{ m.content }}\n{% endfor %}";
+  await setTemplate(page, template);
+  await expect(output(page)).toContainText("USER: And at sunset?");
+  await page.getByRole("button", { name: "Copy template" }).click();
+  await expect(page.getByRole("status")).toHaveText("Template copied");
+  // The Windows clipboard gives line ends back as CRLF.
+  const clipboard = async () => (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n");
+  expect(await clipboard()).toBe(template);
+  await page.getByRole("button", { name: "Copy output" }).click();
+  await expect(page.getByRole("status")).toHaveText("Output copied");
+  expect(await clipboard()).toContain("USER: And at sunset?");
+});
+
 test("the capability matrix tries every kind of conversation", async ({ page }) => {
   await pythonReady(page);
   await page.getByRole("tab", { name: /^Matrix/ }).click();
@@ -865,6 +880,520 @@ test("pane headers stay on one row while their controls fit", async ({ page }) =
   await page.locator("header").getByRole("button", { name: "Library", exact: true }).click();
   const heights = await Promise.all(["Inputs", "Tools"].map(async (title) => (await pane(page, title).locator("header").boundingBox())!.height));
   expect(heights[0]).toBe(heights[1]);
+  // The handle for moving a pane is the size of the handle on a message (24 pixels), and takes exactly that
+  // room: it is pulled 10 pixels into the header's padding, so the title starts 24 + 8 - 10 pixels further in
+  // than it does in a pane that has no handle. No more than that, so the controls still fit on one row.
+  const indent = async (title: string) => {
+    const header = (await pane(page, title).locator("> header").boundingBox())!;
+    return (await pane(page, title).locator("> header > h2").boundingBox())!.x - header.x;
+  };
+  await page.locator("header").getByRole("button", { name: "Library", exact: true }).click();
+  const plain = await indent("Library");
+  const handle = (await page.getByRole("button", { name: "Move the Tools pane" }).boundingBox())!;
+  expect(handle.width).toBe(24);
+  for (const title of ["Template", "Output", "Inputs", "Tools"]) expect(await indent(title)).toBe(plain + handle.width + 8 - 10);
+});
+
+/** Presses the mouse on a pane's title and moves it to a point across another pane (or the same one), each from 0 to 1. */
+async function dragPane(page: Page, title: string, onto: string, x: number, y: number) {
+  const from = (await pane(page, title).locator("> header > h2").boundingBox())!;
+  const to = await box(page, onto);
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width * x, to.y + to.height * y, { steps: 6 });
+}
+const savedPanes = (page: Page) => page.evaluate(() => localStorage.getItem("jinjr:panes"));
+
+test("a pane dragged onto the middle of another swaps with it, without rebuilding either", async ({ page }) => {
+  // Give the editor something to undo and the output somewhere to scroll.
+  await setTemplate(page, "{% for i in range(300) %}line {{ i }}\n{% endfor %}");
+  await expect(output(page)).toContainText("line 299");
+  await page.locator(".cm-editor").first().evaluate((editor) => editor.setAttribute("data-same", "yes"));
+  await output(page).evaluate((element) => (element.scrollTop = 1500));
+  const [template, out] = [await box(page, "Template"), await box(page, "Output")];
+
+  await page.locator(".cm-content").first().click();
+  await dragPane(page, "Template", "Output", 0.5, 0.5);
+  // While it is held, the place it will take is shown and the pane itself is faded.
+  const drop = page.getByTestId("pane-drop");
+  await expect(drop).toBeVisible();
+  await expect(drop).toHaveText("Template");
+  await expect.poll(async () => (await drop.boundingBox())?.x).toBeCloseTo(out.x, 0);
+  const held = page.locator("[data-moving]");
+  await expect(held).toHaveCount(1);
+  await expect(held.getByRole("heading", { name: "Template" })).toBeVisible();
+  await expect(held).toHaveCSS("opacity", "0.4");
+  await page.mouse.up();
+  await expect(drop).toBeHidden();
+  await expect(held).toHaveCount(0);
+
+  expect(await box(page, "Template")).toEqual(out);
+  expect(await box(page, "Output")).toEqual(template);
+  // The same editor, with its history and the keyboard; the same output, scrolled where it was.
+  await expect(page.locator(".cm-editor[data-same]")).toHaveCount(1);
+  await expect(page.locator(".cm-editor.cm-focused")).toHaveCount(1);
+  expect(await output(page).evaluate((element) => element.scrollTop)).toBe(1500);
+  await page.keyboard.press("ControlOrMeta+Z");
+  await expect(output(page)).toContainText("<|im_start|>system");
+  // The divider is named after the panes that are beside it now.
+  await expect(page.getByRole("separator", { name: "Resize the output and the template" })).toBeVisible();
+  await expect(page.getByRole("separator", { name: "Resize the template and the output" })).toHaveCount(0);
+
+  await page.reload();
+  expect(await box(page, "Template")).toEqual(out);
+  expect(await box(page, "Output")).toEqual(template);
+});
+
+/**
+ * Real touches, as a touchscreen sends them, each finger as [x, y, finger]. A start or a move
+ * names every finger then on the screen; an end names the fingers that lift, or none for all of them.
+ */
+async function fingers(page: Page) {
+  const browser = await page.context().newCDPSession(page);
+  await browser.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+  return (type: "touchStart" | "touchMove" | "touchEnd", points: [x: number, y: number, id: number][]) =>
+    browser.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y, id]) => ({ x: Math.round(x), y: Math.round(y), id })) });
+}
+
+type Place = { x: number; y: number; width: number; height: number };
+const PLACE = ["x", "y", "width", "height"] as const;
+/** Waits until the place shown for a held pane is `place`: it slides there from the last one shown. */
+async function shows(page: Page, place: Place) {
+  const drop = page.getByTestId("pane-drop");
+  await expect(drop).toBeVisible();
+  await expect
+    .poll(async () => {
+      const now = await drop.boundingBox();
+      return now ? PLACE.filter((key) => Math.abs(now[key] - place[key]) >= 0.5) : null;
+    })
+    .toEqual([]);
+}
+const near = (a: Place, b: Place) => {
+  for (const key of PLACE) expect(Math.abs(a[key] - b[key]), `${key}: ${a[key]} for ${b[key]}`).toBeLessThan(1);
+};
+
+test("a pane dropped on an edge goes where it was shown to go: half of that pane's place, or a whole side", async ({ page }) => {
+  const start = { template: await box(page, "Template"), output: await box(page, "Output"), tools: await box(page, "Tools") };
+  const left = start.template.x;
+  const top = start.template.y;
+  const width = start.output.x + start.output.width - left;
+  const height = start.tools.y + start.tools.height - top;
+  // Half of a length once the divider, 8 wide, is taken off it.
+  const half = (length: number) => (length - 8) / 2;
+
+  // The right of the tools: the template takes half of their place, and the output is left the top row to itself.
+  let place: Place = { ...start.tools, x: start.tools.x + half(start.tools.width) + 8, width: half(start.tools.width) };
+  await dragPane(page, "Template", "Tools", 0.9, 0.5);
+  await shows(page, place);
+  await page.mouse.up();
+  near(await box(page, "Template"), place);
+  near(await box(page, "Output"), { ...start.output, x: left, width });
+  near(await box(page, "Tools"), { ...start.tools, width: half(start.tools.width) });
+  // The divider made for it gets a size of its own.
+  await dragBar(page, "Resize the tools and the template", 40, 0);
+  const made = Object.keys(await savedLayout(page));
+  expect(made).toHaveLength(1);
+  expect(made[0]).toMatch(/^split-/);
+
+  // The bottom edge of the workspace: the template as wide as the workspace, under everything else.
+  place = { x: left, y: top + half(height) + 8, width, height: half(height) };
+  await dragPane(page, "Template", "Inputs", 0.4, 0.99);
+  await shows(page, place);
+  await page.mouse.up();
+  near(await box(page, "Template"), place);
+  // The divider it left behind is gone, and its size with it.
+  expect(Object.keys(await savedLayout(page))).toEqual([]);
+
+  // The left edge of the workspace: the template as tall as the workspace, everything else to its right.
+  place = { x: left, y: top, width: half(width), height };
+  await dragPane(page, "Template", "Output", 0.002, 0.5);
+  await shows(page, place);
+  await page.mouse.up();
+  near(await box(page, "Template"), place);
+  for (const title of ["Output", "Inputs", "Tools"]) expect((await box(page, title)).x).toBeGreaterThan(place.x + place.width);
+  // Three panes now share the bottom row's width, so each may be made narrower than two could.
+  const least = Number(await page.getByRole("separator", { name: "Resize the inputs and the tools" }).getAttribute("aria-valuemin"));
+  expect(least).toBe(Math.round((184 / ((await box(page, "Inputs")).width + (await box(page, "Tools")).width)) * 100));
+
+  // The arrangement and the sizes of its dividers are kept.
+  expect(JSON.parse((await savedPanes(page))!)).toMatchObject({ axis: "x", first: "template" });
+  await dragBar(page, "Resize the template and the panes to its right", -150, 0);
+  near(await box(page, "Template"), { ...place, width: place.width - 150 });
+  await page.reload();
+  near(await box(page, "Template"), { ...place, width: place.width - 150 });
+  const tree = JSON.parse((await savedPanes(page))!) as { id: string };
+  expect(Object.keys(await savedLayout(page))).toEqual([tree.id]);
+});
+
+test("a pane made as small as it goes still shows its content", async ({ page }) => {
+  // The template down the left, so that the inputs and the tools share half the width.
+  await page.getByRole("button", { name: "Move the Template pane" }).click();
+  await page.getByRole("menuitem", { name: "Move to the left, full height" }).click();
+  await dragBar(page, "Resize the inputs and the tools", 2000, 0);
+  await dragBar(page, "Resize the output and the panes below it", 0, 2000);
+  const tools = await box(page, "Tools");
+  expect(tools.width).toBe(184);
+  expect(tools.height).toBe(110);
+  // Its seven tabs wrap onto more rows than the pane is tall: they scroll, and leave half the pane to the content.
+  const header = pane(page, "Tools").locator("> header");
+  expect(await header.evaluate((element) => element.scrollHeight)).toBeGreaterThan(110);
+  const shown = (await header.boundingBox())!;
+  expect(shown.height).toBeLessThanOrEqual(55);
+  expect((await pane(page, "Tools").locator("> div").boundingBox())!.height).toBeGreaterThanOrEqual(50);
+
+  // The last tab starts out of sight. The keyboard brings it into view,
+  const run = page.getByRole("tab", { name: "Run" });
+  const inView = async () => {
+    const at = (await run.boundingBox())!;
+    return at.y >= shown.y && at.y + at.height <= shown.y + shown.height;
+  };
+  expect(await inView()).toBe(false);
+  await run.focus();
+  expect(await inView()).toBe(true);
+  await header.evaluate((element) => (element.scrollTop = 0));
+  expect(await inView()).toBe(false);
+  // and so does a finger, which scrolls the tabs and can then press it.
+  const touch = await fingers(page);
+  const tab = (await page.getByRole("tab", { name: "Explain" }).boundingBox())!;
+  const x = tab.x + tab.width / 2;
+  await touch("touchStart", [[x, tab.y + tab.height / 2, 1]]);
+  // At a finger's pace, and at rest before it lifts: tabs flicked away keep gliding, and a touch on them then only stops them.
+  for (let moved = 15; moved <= 90; moved += 15) {
+    await touch("touchMove", [[x, tab.y + tab.height / 2 - moved, 1]]);
+    await page.waitForTimeout(30);
+  }
+  await page.waitForTimeout(200);
+  await touch("touchEnd", []);
+  await expect.poll(inView).toBe(true);
+  const at = (await run.boundingBox())!;
+  await touch("touchStart", [[at.x + at.width / 2, at.y + at.height / 2, 1]]);
+  // A finger rests a moment: one that comes up at once after a scroll is not taken for a tap.
+  await page.waitForTimeout(80);
+  await touch("touchEnd", []);
+  await expect(run).toHaveAttribute("aria-selected", "true");
+});
+
+test("a drag can be given up, and a press on a header's controls is not a drag", async ({ page }) => {
+  const start = await box(page, "Template");
+  const drop = page.getByTestId("pane-drop");
+  const cursor = () => page.evaluate(() => document.body.style.cursor);
+  await dragPane(page, "Template", "Tools", 0.5, 0.5);
+  await expect(drop).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(drop).toBeHidden();
+  await expect.poll(cursor).toBe("");
+  // Given up, it stays given up while the button is still down.
+  await page.mouse.move(start.x + start.width + 300, start.y + 200, { steps: 3 });
+  await expect(drop).toBeHidden();
+  await page.mouse.up();
+  expect(await box(page, "Template")).toEqual(start);
+
+  // Over the pane's own middle there is nowhere to go.
+  await dragPane(page, "Template", "Template", 0.5, 0.6);
+  await expect(drop).toBeHidden();
+  await page.mouse.up();
+  expect(await box(page, "Template")).toEqual(start);
+
+  // A drag from the handle that is given up and let go back on the handle does not open its menu,
+  const handle = page.getByRole("button", { name: "Move the Template pane" });
+  const grip = (await handle.boundingBox())!;
+  const on = { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 };
+  await page.mouse.move(on.x, on.y);
+  await page.mouse.down();
+  const tools = await box(page, "Tools");
+  await page.mouse.move(tools.x + tools.width / 2, tools.y + tools.height / 2, { steps: 4 });
+  await expect(drop).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.mouse.move(on.x, on.y, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.getByRole("menuitem")).toHaveCount(0);
+  // and the next press on it is an ordinary one.
+  await handle.click();
+  await expect(page.getByRole("menuitem")).toHaveCount(7);
+  await page.keyboard.press("Escape");
+
+  // A tab in a header is pressed, not dragged, even when the hand slips.
+  const tab = (await page.getByRole("tab", { name: "Matrix" }).boundingBox())!;
+  await page.mouse.move(tab.x + 5, tab.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(tab.x - 300, tab.y - 300, { steps: 4 });
+  await expect(drop).toBeHidden();
+  await page.mouse.up();
+  expect(await savedPanes(page)).toBeNull();
+});
+
+test("a second finger on another header neither starts a drag nor upsets the one in hand", async ({ page }) => {
+  await dragPane(page, "Template", "Output", 0.5, 0.5);
+  const drop = page.getByTestId("pane-drop");
+  await expect(drop).toHaveText("Template");
+  // A second pointer goes down on the tools' title, moves across the workspace and comes up.
+  await pane(page, "Tools").locator("> header > h2").evaluate((title) => {
+    const at = title.getBoundingClientRect();
+    const event = (type: string, x: number, y: number) =>
+      new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: "touch", isPrimary: false, button: 0, clientX: x, clientY: y });
+    title.dispatchEvent(event("pointerdown", at.left + 5, at.top + 5));
+    window.dispatchEvent(event("pointermove", at.left - 400, at.top - 300));
+    window.dispatchEvent(event("pointerup", at.left - 400, at.top - 300));
+  });
+  await expect(drop).toHaveText("Template");
+  await expect(page.locator("[data-moving]")).toHaveCount(1);
+  await page.mouse.up();
+  // The first drag ends as it would have, and leaves nothing behind.
+  expect((await box(page, "Template")).x).toBeGreaterThan((await box(page, "Output")).x);
+  await expect(page.locator("[data-moving]")).toHaveCount(0);
+  expect(await page.evaluate(() => [document.body.style.cursor, document.body.style.userSelect])).toEqual(["", ""]);
+});
+
+test("with two fingers down, a pane and a divider are not dragged at once", async ({ page }) => {
+  const touch = await fingers(page);
+  const start = { inputs: await box(page, "Inputs"), output: await box(page, "Output") };
+  const title = (await pane(page, "Template").locator("> header > h2").boundingBox())!;
+  const bar = (await page.getByRole("separator", { name: "Resize the inputs and the tools" }).boundingBox())!;
+  const first = { x: title.x + 10, y: title.y + 10 };
+  const to = { x: start.output.x + start.output.width / 2, y: start.output.y + start.output.height / 2 };
+  const second = { x: bar.x + bar.width / 2, y: bar.y + bar.height / 2 };
+  const styles = () => page.evaluate(() => [document.body.style.cursor, document.body.style.userSelect]);
+
+  // One finger takes the template over the output,
+  await touch("touchStart", [[first.x, first.y, 1]]);
+  for (let step = 1; step <= 5; step++) {
+    await touch("touchMove", [[first.x + ((to.x - first.x) * step) / 5, first.y + ((to.y - first.y) * step) / 5, 1]]);
+  }
+  const drop = page.getByTestId("pane-drop");
+  await expect(drop).toHaveText("Template");
+  // then a second one lands on a divider and pulls at it: the divider stays put, and the pane stays in hand.
+  await touch("touchStart", [[to.x, to.y, 1], [second.x, second.y, 2]]);
+  for (let step = 1; step <= 4; step++) await touch("touchMove", [[to.x, to.y, 1], [second.x + step * 30, second.y, 2]]);
+  await expect(drop).toHaveText("Template");
+  expect((await box(page, "Inputs")).width).toBe(start.inputs.width);
+  expect(await styles()).toEqual(["grabbing", "none"]);
+  // The second finger lifts first: the pane is still held by the first.
+  await touch("touchEnd", [[second.x + 120, second.y, 2]]);
+  await expect(drop).toHaveText("Template");
+  await expect(page.locator("[data-moving]")).toHaveCount(1);
+  expect(await styles()).toEqual(["grabbing", "none"]);
+  await touch("touchEnd", []);
+
+  // The template went where it was shown, and the page is as it was before either finger came down.
+  await expect.poll(async () => (await box(page, "Template")).x).toBeGreaterThan(start.output.x - 1);
+  expect((await box(page, "Inputs")).width).toBe(start.inputs.width);
+  await expect(page.locator("[data-moving]")).toHaveCount(0);
+  expect(await styles()).toEqual(["", ""]);
+});
+
+test("a second finger on a divider that is being dragged neither moves it nor lets it go", async ({ page }) => {
+  const touch = await fingers(page);
+  const divider = page.getByRole("separator", { name: "Resize the inputs and the tools" });
+  const bar = (await divider.boundingBox())!;
+  const x = bar.x + bar.width / 2;
+  const y = bar.y + bar.height / 2;
+  const width = (await box(page, "Inputs")).width;
+  const inputs = async () => (await box(page, "Inputs")).width;
+
+  await touch("touchStart", [[x, y, 1]]);
+  for (let moved = 20; moved <= 60; moved += 20) await touch("touchMove", [[x - moved, y, 1]]);
+  await expect.poll(inputs).toBeCloseTo(width - 60, 0);
+  // A second finger lands on the divider where it now is and pulls the other way.
+  await touch("touchStart", [[x - 60, y, 1], [x - 60, y + 30, 2]]);
+  for (let moved = 40; moved <= 160; moved += 40) await touch("touchMove", [[x - 60, y, 1], [x - 60 + moved, y + 30, 2]]);
+  expect(await inputs()).toBeCloseTo(width - 60, 0);
+  // It lifts: the first still holds the divider, and goes on moving it.
+  await touch("touchEnd", [[x + 100, y + 30, 2]]);
+  await expect(divider).toHaveAttribute("data-dragging", "true");
+  expect(await page.evaluate(() => document.body.style.cursor)).toBe("col-resize");
+  await touch("touchMove", [[x - 90, y, 1]]);
+  await expect.poll(inputs).toBeCloseTo(width - 90, 0);
+  await touch("touchEnd", []);
+  await expect(divider).not.toHaveAttribute("data-dragging");
+  expect(await page.evaluate(() => [document.body.style.cursor, document.body.style.userSelect])).toEqual(["", ""]);
+  expect(await inputs()).toBeCloseTo(width - 90, 0);
+});
+
+test("a pane taken up by a finger while the mouse holds a divider takes the drag over", async ({ page }) => {
+  const touch = await fingers(page);
+  const styles = () => page.evaluate(() => [document.body.style.cursor, document.body.style.userSelect]);
+  const bar = (await page.getByRole("separator", { name: "Resize the inputs and the tools" }).boundingBox())!;
+  const at = { x: bar.x + bar.width / 2, y: bar.y + bar.height / 2 };
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x - 50, at.y, { steps: 3 });
+  expect(await styles()).toEqual(["col-resize", "none"]);
+  const width = (await box(page, "Inputs")).width;
+
+  const title = (await pane(page, "Template").locator("> header > h2").boundingBox())!;
+  const out = await box(page, "Output");
+  const from = { x: title.x + 10, y: title.y + 10 };
+  const to = { x: out.x + out.width / 2, y: out.y + out.height / 2 };
+  await touch("touchStart", [[from.x, from.y, 1]]);
+  for (let step = 1; step <= 5; step++) await touch("touchMove", [[from.x + ((to.x - from.x) * step) / 5, from.y + ((to.y - from.y) * step) / 5, 1]]);
+  await expect(page.getByTestId("pane-drop")).toHaveText("Template");
+  // The page is the pane's now, and stays so: the divider was let go of, and the mouse no longer moves it.
+  await expect(page.getByRole("separator", { name: "Resize the inputs and the tools" })).not.toHaveAttribute("data-dragging");
+  expect(await styles()).toEqual(["grabbing", "none"]);
+  await page.mouse.move(at.x - 200, at.y, { steps: 3 });
+  expect((await box(page, "Inputs")).width).toBe(width);
+  expect(await styles()).toEqual(["grabbing", "none"]);
+  await touch("touchEnd", []);
+  await expect.poll(async () => (await box(page, "Template")).x).toBeGreaterThan(out.x - 1);
+  expect(await styles()).toEqual(["", ""]);
+  await page.mouse.up();
+  expect(await styles()).toEqual(["", ""]);
+});
+
+test("in a window too short for the panes, a held pane is still shown where it will go", async ({ page }) => {
+  await page.addStyleTag({ content: '[data-testid="pane-drop"] { transition: none !important; }' });
+  await page.setViewportSize({ width: 1024, height: 330 });
+  await expect.poll(async () => (await box(page, "Tools")).height).toBeLessThan(150);
+  // Under the tools: three panes high, which the window has no room for. Each keeps its least height and the page grows.
+  await dragPane(page, "Template", "Tools", 0.5, 0.75);
+  const drop = page.getByTestId("pane-drop");
+  await expect(drop).toBeVisible();
+  const place = (await drop.boundingBox())!;
+  expect(place.height).toBe(110);
+  await page.mouse.up();
+  near(await box(page, "Template"), place);
+  expect((await box(page, "Template")).y + 110).toBeGreaterThan(330);
+});
+
+test("a drag whose release never arrives does not swallow the next click", async ({ page }) => {
+  await dragPane(page, "Template", "Tools", 0.5, 0.5);
+  await expect(page.getByTestId("pane-drop")).toBeVisible();
+  await page.keyboard.press("Escape");
+  // The release goes missing, as when the button comes up outside the window.
+  await page.evaluate(() => document.addEventListener("pointerup", (event) => event.stopImmediatePropagation(), { capture: true, once: true }));
+  await page.mouse.up();
+  await page.locator("header").getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+});
+
+test("the place shown for a held pane allows for the least size of each pane", async ({ page }) => {
+  // The place is read as soon as it is shown, without waiting for it to slide there.
+  await page.addStyleTag({ content: '[data-testid="pane-drop"] { transition: none !important; }' });
+  await page.setViewportSize({ width: 1024, height: 768 });
+  // The tools as narrow as two panes in a row let them be: half of that is less than a pane can have.
+  await dragBar(page, "Resize the inputs and the tools", 2000, 0);
+  await expect.poll(async () => (await box(page, "Tools")).width).toBe(280);
+  await dragPane(page, "Template", "Tools", 0.9, 0.5);
+  const drop = page.getByTestId("pane-drop");
+  await expect(drop).toBeVisible();
+  const place = (await drop.boundingBox())!;
+  expect(place.width).toBe(184);
+  await page.mouse.up();
+  near(await box(page, "Template"), place);
+  expect((await box(page, "Tools")).width).toBe(184);
+});
+
+test("panes are moved from the keyboard through the handle's menu", async ({ page }) => {
+  const start = { template: await box(page, "Template"), tools: await box(page, "Tools") };
+  const handle = page.getByRole("button", { name: "Move the Template pane" });
+  await handle.focus();
+  await page.keyboard.press("Enter");
+  // Every place it can go, and no way back to the start while it is there.
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "Swap with Output",
+    "Swap with Inputs",
+    "Swap with Tools",
+    "Move to the left, full height",
+    "Move to the right, full height",
+    "Move to the top, full width",
+    "Move to the bottom, full width",
+  ]);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  expect(await box(page, "Template")).toEqual(start.tools);
+  expect(await box(page, "Tools")).toEqual(start.template);
+  // The keyboard is still on the handle, which moved with its pane.
+  await expect(handle).toBeFocused();
+
+  // A click on the handle opens the same menu.
+  await handle.click();
+  await page.getByRole("menuitem", { name: "Reset the layout" }).click();
+  expect(await box(page, "Template")).toEqual(start.template);
+  expect(await savedPanes(page)).toBeNull();
+});
+
+test("Settings puts the panes back where they started, and leaves the dividers alone", async ({ page }) => {
+  const start = { template: await box(page, "Template"), tools: await box(page, "Tools") };
+  const openSettings = () => page.locator("header").getByRole("button", { name: "Settings" }).click();
+  const reset = page.getByRole("dialog").getByRole("button", { name: "Reset the layout" });
+  // With nothing moved there is nothing to reset.
+  await openSettings();
+  await expect(reset).toBeDisabled();
+  await expect(page.getByRole("dialog")).toContainText("The panes are where they started.");
+  await page.keyboard.press("Escape");
+
+  await dragBar(page, "Resize the top and bottom rows", 0, -100);
+  await dragBar(page, "Resize the template and the output", 100, 0);
+  expect(Object.keys(await savedLayout(page)).sort()).toEqual(["columns-top", "rows"]);
+  // Onto the right of the tools: the top row's divider goes, and the size it was given with it.
+  await dragPane(page, "Template", "Tools", 0.9, 0.5);
+  await page.mouse.up();
+  expect((await box(page, "Template")).y).toBeGreaterThan(start.template.y + 200);
+  expect(await savedPanes(page)).not.toBeNull();
+  expect(Object.keys(await savedLayout(page))).toEqual(["rows"]);
+
+  await openSettings();
+  await expect(reset).toBeEnabled();
+  await reset.click();
+  // Said and done at once, behind the dialog.
+  await expect(reset).toBeDisabled();
+  await page.keyboard.press("Escape");
+  near(await box(page, "Template"), { ...start.template, height: start.template.height - 100 });
+  near(await box(page, "Tools"), { ...start.tools, y: start.tools.y - 100, height: start.tools.height + 100 });
+  expect(await savedPanes(page)).toBeNull();
+  // The divider that was there all along is where it was left; the one that went away starts again at half.
+  expect(Object.keys(await savedLayout(page))).toEqual(["rows"]);
+});
+
+test("on a narrow screen the panes stack in their usual order, however they are arranged", async ({ page }) => {
+  await dragPane(page, "Tools", "Template", 0.5, 0.5);
+  await page.mouse.up();
+  const arranged = () => expect.poll(async () => (await box(page, "Tools")).y < (await box(page, "Inputs")).y).toBe(true);
+  await arranged();
+  const saved = await savedPanes(page);
+  expect(saved).not.toBeNull();
+
+  // The keyboard stays in the editor while the panes are put in their stacking order.
+  await page.locator(".cm-content").first().click();
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect
+    .poll(async () => {
+      const tops = await Promise.all(["Template", "Output", "Inputs", "Tools"].map(async (title) => (await box(page, title)).y));
+      return tops.every((y, i) => i === 0 || y > tops[i - 1]);
+    })
+    .toBe(true);
+  await expect(page.locator(".cm-editor.cm-focused")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Move the Template pane" })).toBeHidden();
+  // Stacked panes are not dragged: a press on a title that moves well across the screen shows nothing and changes nothing.
+  const title = (await pane(page, "Template").locator("> header > h2").boundingBox())!;
+  await page.mouse.move(title.x + 10, title.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(title.x + 300, title.y + 250, { steps: 6 });
+  await expect(page.getByTestId("pane-drop")).toBeHidden();
+  await page.mouse.up();
+  expect(await savedPanes(page)).toBe(saved);
+
+  // Wide again, the arrangement is back.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await arranged();
+});
+
+test("a pane held while the window is made narrow is let go of where it was", async ({ page }) => {
+  await dragPane(page, "Template", "Tools", 0.5, 0.5);
+  const drop = page.getByTestId("pane-drop");
+  await expect(drop).toBeVisible();
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect(drop).toBeHidden();
+  await expect(page.locator("[data-moving]")).toHaveCount(0);
+  await page.mouse.move(400, 500, { steps: 4 });
+  await expect(drop).toBeHidden();
+  await page.mouse.up();
+  expect(await savedPanes(page)).toBeNull();
+  expect(await page.evaluate(() => document.body.style.cursor)).toBe("");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(async () => (await box(page, "Template")).y < (await box(page, "Tools")).y).toBe(true);
+  expect((await box(page, "Template")).x).toBeLessThan((await box(page, "Output")).x);
 });
 
 test("a menu opened in a small pane is shown whole", async ({ page }) => {
