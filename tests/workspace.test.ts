@@ -40,6 +40,16 @@ describe("workspaces from outside", () => {
     ]);
   });
 
+  it("normalize template line endings on load without touching the conversation", () => {
+    const template = "first\r\nsecond\rlast";
+    const siblings = [{ name: "default", template }];
+    const ws = fromShared({ template, siblings, compare: { templates: siblings }, messages: [{ content: template }] });
+    expect(ws.template).toBe("first\nsecond\nlast");
+    expect(ws.siblings[0].template).toBe(ws.template);
+    expect(ws.compare?.templates[0].template).toBe(ws.template);
+    expect(ws.messages[0].content).toBe(template);
+  });
+
   it("fall back to defaults for anything of the wrong shape", () => {
     const base = defaultWorkspace();
     const ws = fromShared({

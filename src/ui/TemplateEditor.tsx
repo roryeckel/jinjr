@@ -3,7 +3,8 @@
  * and overlays driven by the latest trace (unreached code, loop counts, the
  * segment that produced the output under the pointer).
  */
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
+import { indentUnit } from "@codemirror/language";
 import { EditorState, StateEffect, StateField, type Range } from "@codemirror/state";
 import {
   Decoration,
@@ -17,13 +18,15 @@ import {
   lineNumbers,
   WidgetType,
 } from "@codemirror/view";
-import { useEffect, useRef } from "react";
+import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
 import { deadSegments, segmentAt, unseenCaptures } from "../core/coverage";
 import { versionLabel, type DocEntry } from "../core/explain/docs";
 import { classifyTag, docForDelimiter, docForToken, type TokenRole } from "../core/explain/explain";
-import { lex, normalizeNewlines, type Segment } from "../core/lexer";
+import { formatTemplate, INDENT } from "../core/format";
+import { normalizeNewlines, type LexResult, type Segment } from "../core/lexer";
 import type { Analysis, Trace } from "../core/trace";
 import { currentTrace, useStore } from "../state/store";
+import { templateStructure } from "./blockGuides";
 
 const ROLE_CLASS: Partial<Record<TokenRole, string>> = {
   statement: "j-stmt",
@@ -49,9 +52,9 @@ const MARKS = {
 };
 const roleMarks = Object.fromEntries(Object.entries(ROLE_CLASS).map(([role, cls]) => [role, mark(cls!)]));
 
-function buildSyntax(source: string): DecorationSet {
+function buildSyntax({ source, segments }: LexResult): DecorationSet {
   const ranges: Range<Decoration>[] = [];
-  for (const seg of lex(source).segments) {
+  for (const seg of segments) {
     if (seg.kind === "text") continue;
     if (seg.kind === "comment") {
       ranges.push(MARKS.comment.range(seg.start, seg.end));
@@ -68,11 +71,7 @@ function buildSyntax(source: string): DecorationSet {
   return Decoration.set(ranges, true);
 }
 
-const syntaxField = StateField.define<DecorationSet>({
-  create: (state) => buildSyntax(state.doc.toString()),
-  update: (deco, tr) => (tr.docChanged ? buildSyntax(tr.newDoc.toString()) : deco),
-  provide: (field) => EditorView.decorations.from(field),
-});
+const syntax = EditorView.decorations.from(templateStructure, ({ lexed }) => buildSyntax(lexed));
 
 class CountWidget extends WidgetType {
   constructor(private label: string) {
@@ -299,11 +298,35 @@ function reveal(view: EditorView, from: number, to: number): boolean {
   return true;
 }
 
-export function TemplateEditor({ lintRange = null }: { lintRange?: [number, number] | null }) {
+function format(view: EditorView) {
+  const result = formatTemplate(view.state.doc.toString());
+  if (!result.ok) useStore.getState().notify(`Cannot format: ${result.error}`);
+  else if (!result.changes.length) useStore.getState().notify("Template already formatted");
+  else {
+    view.dispatch({
+      changes: result.changes,
+      annotations: isolateHistory.of("full"),
+      scrollIntoView: true,
+    });
+  }
+  view.focus();
+  return true;
+}
+
+export interface TemplateEditorHandle {
+  format(): void;
+}
+
+export function TemplateEditor({ ref, lintRange = null }: { ref?: Ref<TemplateEditorHandle>; lintRange?: [number, number] | null }) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const lintRef = useRef(lintRange);
   lintRef.current = lintRange;
+  useImperativeHandle(ref, () => ({
+    format() {
+      if (viewRef.current) format(viewRef.current);
+    },
+  }), []);
 
   useEffect(() => {
     let lastHover: number | null = null;
@@ -318,9 +341,11 @@ export function TemplateEditor({ lintRange = null }: { lintRange?: [number, numb
           highlightActiveLine(),
           highlightActiveLineGutter(),
           EditorView.lineWrapping,
-          EditorState.tabSize.of(4),
+          EditorState.tabSize.of(INDENT.length),
+          indentUnit.of(INDENT),
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-          syntaxField,
+          templateStructure,
+          syntax,
           overlayField,
           hoverDocs,
           EditorView.contentAttributes.of({ "aria-label": "Chat template", spellcheck: "false" }),
@@ -334,6 +359,11 @@ export function TemplateEditor({ lintRange = null }: { lintRange?: [number, numb
             }
           }),
           EditorView.domEventHandlers({
+            keydown(event, v) {
+              // On macOS Option+Shift+F can produce "Ï" instead of an F key name.
+              if (!event.altKey || !event.shiftKey || event.metaKey || event.ctrlKey || event.isComposing) return false;
+              return (event.code === "KeyF" || event.key.toLowerCase() === "f") && format(v);
+            },
             mousemove(event, v) {
               const pos = v.posAtCoords({ x: event.clientX, y: event.clientY }, false);
               const seg = segmentAt(useStore.getState().analysis.lexed.segments, pos);
@@ -351,6 +381,11 @@ export function TemplateEditor({ lintRange = null }: { lintRange?: [number, numb
       }),
     });
     viewRef.current = view;
+
+    // CodeMirror ignores resizes just after an edit. A pane can change width
+    // then too, leaving selection rectangles and guides at their old positions.
+    const resize = new ResizeObserver(() => view.requestMeasure());
+    resize.observe(host.current!);
 
     const refresh = () => view.dispatch({ effects: setOverlay.of(computeOverlay(lintRef.current)) });
     // Code still to be brought into view. The editor draws only the part of a long template
@@ -394,6 +429,7 @@ export function TemplateEditor({ lintRange = null }: { lintRange?: [number, numb
     return () => {
       unsubscribe();
       cancelAnimationFrame(frame);
+      resize.disconnect();
       view.destroy();
       viewRef.current = null;
     };

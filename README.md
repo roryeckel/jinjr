@@ -28,6 +28,7 @@ It is a static site. There is no server: templates render in your browser.
 - **Coverage.** Branches that did not run with the current inputs are faded, and loops show how many times they ran.
 - **Step through.** Play the render back piece by piece.
 - **Hover docs.** Every tag, filter, test, variable and delimiter explains itself, including what whitespace it strips. Behaviour that depends on the version of transformers, Jinja2, `@huggingface/jinja` or vLLM names the version it starts from and says what older versions do. The same 235 entries are a searchable reference.
+- **Block guides.** Lines in the Template editor connect opening and closing tags, with the innermost block at the cursor highlighted. They also work on unformatted templates that wrap across rows.
 - **Whitespace and special tokens** are drawn visibly in the output, coloured by turn, with `{% generation %}` spans marked.
 
 **Check**
@@ -52,8 +53,10 @@ It is a static site. There is no server: templates render in your browser.
 - Switch between a model's named templates in the header. Picking `rag` when no documents are passed, or `tool_use` when no tools are passed, swaps the starting conversation or an unedited example for the matching example, or adds a sample document or tool to a conversation you wrote. Switching away puts back what the switch changed, as long as the conversation has not changed since. Opening another model first does the same, so the sample does not follow you there. A switch leaves variables alone. Edits to a template stay with it when you switch away and come back when you return. A workspace still under the name it was opened with takes the new template's name. The model's templates, edits included, are kept across reloads and in saved templates, but not in share links.
 - Opening a model keeps the conversation and `add_generation_prompt`, takes the model's special tokens, and drops other variables: flags for one model often break the next, even under a name it also reads.
 - A builder that writes a clean, commented template from a few choices (ChatML, header tokens, `[INST]` blocks or turn markers; system prompt, tools, reasoning, BOS).
+- **Format** in the Template header (`Shift+Alt+F`, or `Shift+Option+F` on Mac) expands compact templates, indents nested blocks by four spaces and standardises spacing inside tags. It keeps a blank line between sections and can add Jinja `-` trim markers to keep new indentation out of the prompt. Where whitespace matters, some text stays inline. If the checks find a change to what either engine would read, the template stays untouched. Undo the whole edit with `Ctrl+Z` (`Cmd+Z` on Mac).
 - Copy the template or the output with the button in its pane's header.
 - Save templates in the browser, export as `.jinja`, `chat_template.json`, a patched `tokenizer_config.json` or a Python snippet, and share a link that carries the template and inputs in the URL. A template being compared goes with it: one from the Hub as its repo, name and commit, any other as its text.
+- Like file imports, saved and shared templates open with LF line endings so the editor and both engines start from the same text. This leaves line endings in messages and other inputs alone.
 - Eight guided lessons, from the messages loop to tool calls and the generation mask.
 
 **Layout**
@@ -86,6 +89,7 @@ Because this works on the template text, it is the same for both engines.
 
 - `src/engines/transformers_env.py` mirrors the environment in `transformers/utils/chat_template_utils.py`. `pnpm parity` renders every template in the corpus with both and fails on any difference. It was last run against transformers 5.27.0: 649 cases, all identical, including one per template with tool-call arguments as a JSON string.
 - The lexer and whitespace rules are fuzzed against real Jinja2 with 2,000 random templates.
+- The formatter checks the instructions and the literal text that survives whitespace control in every branch, including branches the current inputs skip. The tests also compare prompts before and after formatting on both engines across the model corpus.
 - The tracer is run over the templates of 51 popular models in ten scenarios; every render that succeeds must be traced exactly.
 - Every example in the reference and every lesson solution is rendered against real Jinja2 in the test suite.
 

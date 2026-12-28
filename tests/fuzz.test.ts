@@ -4,6 +4,7 @@
  * whitespace rules disagreed with Jinja2 anywhere, the two outputs would differ.
  */
 import { afterAll, describe, expect, it } from "vitest";
+import { formatTemplate } from "../src/core/format";
 import { analyze, tracedRender } from "../src/core/trace";
 import { createPythonEngine } from "./helpers/engines";
 
@@ -58,6 +59,27 @@ function generate(rand: () => number): string {
 }
 
 describe("whitespace control matches Jinja2", () => {
+  it("formatting preserves the output of random whitespace controls", async () => {
+    const rand = mulberry32(20261208);
+    let checked = 0;
+    const failures: string[] = [];
+    for (let n = 0; n < 2000; n++) {
+      const template = generate(rand);
+      const formatted = formatTemplate(template);
+      if (!formatted.ok || !formatted.changes.length) continue;
+      const original = await python.render(template, { i: "I" });
+      if (!original.ok) continue;
+      checked++;
+      const result = await python.render(formatted.text, { i: "I" });
+      const again = formatTemplate(formatted.text);
+      if (!result.ok || result.output !== original.output || !again.ok || again.changes.length) {
+        failures.push(JSON.stringify([template, formatted.text]));
+      }
+    }
+    expect(failures.slice(0, 5)).toEqual([]);
+    expect(checked).toBeGreaterThan(500);
+  });
+
   it("traces 2000 random templates exactly", async () => {
     const rand = mulberry32(20261208);
     let rendered = 0;

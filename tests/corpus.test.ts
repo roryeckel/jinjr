@@ -10,6 +10,7 @@ import { compareRenders, exampleContexts, readDifference, sourceDiff } from "../
 import { judge, SAMPLE_DOCUMENT, SAMPLE_TOOL_CALL, SCENARIOS, WEATHER_TOOL } from "../src/core/analyze/scenarios";
 import { ALWAYS_PASSED, unsetControls } from "../src/core/analyze/variables";
 import { inputsForTemplate, nextToolMessage } from "../src/core/examples";
+import { formatTemplate } from "../src/core/format";
 import type { NamedTemplate } from "../src/core/hub";
 import { analyze, tracedRender } from "../src/core/trace";
 import { buildContext, defaultWorkspace, type Message, type Workspace } from "../src/core/workspace";
@@ -33,6 +34,33 @@ const python = createPythonEngine();
 afterAll(() => python.close());
 
 describe.skipIf(corpus.length === 0)("real chat templates", () => {
+  it("format idempotently and keep each engine's own prompts across the matrix", async () => {
+    const problems: string[] = [];
+    for (const entry of corpus) {
+      for (const { name, template } of entry.templates) {
+        const id = `${entry.id}/${name}`;
+        const formatted = formatTemplate(template);
+        if (!formatted.ok) {
+          problems.push(`${id}: ${formatted.error}`);
+          continue;
+        }
+        const again = formatTemplate(formatted.text);
+        if (!again.ok || again.text !== formatted.text) problems.push(`${id}: changed on second format`);
+        for (const scenario of SCENARIOS) {
+          const context = { ...entry.specialTokens, ...scenario.context };
+          for (const engine of [python, hfEngine]) {
+            const before = await engine.render(template, context);
+            const after = await engine.render(formatted.text, context);
+            if (before.ok !== after.ok || (before.ok && after.ok && before.output !== after.output)) {
+              problems.push(`${id}/${scenario.id} (${engine.id})`);
+            }
+          }
+        }
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
   it("are traced exactly by the Jinja2 reference engine", async () => {
     const problems: string[] = [];
     const levels = new Map<string, number>();
