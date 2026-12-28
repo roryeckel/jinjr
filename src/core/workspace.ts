@@ -1,6 +1,7 @@
 /** A workspace is everything needed to reproduce a render: the template and its inputs. */
 import type { RenderContext } from "../engines/types";
 import { parseRepoId, pickTemplate, TOKEN_KEYS, type NamedTemplate, type TemplateBundle } from "./hub";
+import { normalizeNewlines } from "./lexer";
 
 export interface Message {
   role: string;
@@ -169,7 +170,7 @@ const namedTemplates = (value: unknown): NamedTemplate[] =>
   Array.isArray(value)
     ? value
         .filter((t): t is Record<string, unknown> => isRecord(t) && typeof t.name === "string" && typeof t.template === "string")
-        .map((t) => ({ name: t.name as string, template: t.template as string, origin: text(t.origin) ?? "" }))
+        .map((t) => ({ name: t.name as string, template: normalizeNewlines(t.template as string), origin: text(t.origin) ?? "" }))
     : [];
 
 /** Put before the title a link gives its text, which could otherwise pass for a model's. First, so it is not what gets cut off. */
@@ -217,7 +218,8 @@ export function fromShared(input: unknown, { fromLink = false } = {}): Workspace
   const repo = text(tokenizer.repo);
   return {
     name: text(data.name) ?? "Shared template",
-    template: text(data.template) ?? base.template,
+    // CodeMirror, the lexer and both engines must start from the same source.
+    template: normalizeNewlines(text(data.template) ?? base.template),
     messages: Array.isArray(data.messages) ? (data.messages.filter(isRecord) as Message[]) : base.messages,
     tools: list(data.tools),
     documents: list(data.documents),

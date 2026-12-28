@@ -1,4 +1,4 @@
-import { BookOpen, ChevronDown, Copy, FolderOpen, GraduationCap, Link2, Save, Settings as SettingsIcon, Upload, Wand2, X } from "lucide-react";
+import { BookOpen, ChevronDown, Copy, FolderOpen, GraduationCap, Link2, ListIndentIncrease, Save, Settings as SettingsIcon, Upload, Wand2, X } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { encodeShare } from "../core/share";
 import { toSaved, toShared } from "../core/workspace";
@@ -22,7 +22,7 @@ import { RunPanel } from "./side/RunPanel";
 import { TokensPanel } from "./side/TokensPanel";
 import { TracePanel } from "./side/TracePanel";
 import { Split } from "./Split";
-import { TemplateEditor } from "./TemplateEditor";
+import { TemplateEditor, type TemplateEditorHandle } from "./TemplateEditor";
 
 // The wordmark's j, drawn twice: a top-left spur, the stem, and a squared-off hook.
 const wordmarkJ = "M2.2 11.5H5.8V19.4C5.8 21.1 4.7 21.9 3.2 21.9H0.6";
@@ -234,6 +234,7 @@ function SideTools() {
 }
 
 function TemplatePane() {
+  const editor = useRef<TemplateEditorHandle>(null);
   const lintRange = useStore((s) => s.lintRange);
   const notify = useStore((s) => s.notify);
   return (
@@ -242,6 +243,17 @@ function TemplatePane() {
       actions={
         <>
           <span className="text-[11.5px] text-faint">Jinja2 · hover for docs</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Format template"
+            aria-keyshortcuts="Shift+Alt+F"
+            title="Format template (Shift+Alt+F)"
+            onClick={() => editor.current?.format()}
+          >
+            <ListIndentIncrease size={14} />
+            Format
+          </Button>
           <IconButton
             label="Copy template"
             onClick={async () => notify((await copyText(useStore.getState().ws.template)) ? "Template copied" : "Could not copy")}
@@ -251,7 +263,7 @@ function TemplatePane() {
         </>
       }
     >
-      <TemplateEditor lintRange={lintRange} />
+      <TemplateEditor ref={editor} lintRange={lintRange} />
     </Pane>
   );
 }

@@ -545,6 +545,141 @@ test("the template and the output each have a copy button", async ({ page, conte
   expect(await clipboard()).toContain("USER: And at sunset?");
 });
 
+test("formats a compact template from its header or keyboard in a single undo step", async ({ page }) => {
+  const compact = "{%if messages%}Hello {{messages[1].content|trim}}!{%endif%}";
+  const formatted = "{% if messages -%}\n    Hello {{ messages[1].content | trim }}!\n{%- endif %}";
+  const editor = page.getByLabel("Chat template", { exact: true });
+  await setTemplate(page, compact);
+  await expect(output(page)).toContainText("Hello Why is the sky blue?!");
+  await page.getByRole("button", { name: "Format template" }).click();
+  await expect(editor).toBeFocused();
+  await expect(editor.locator(".cm-line")).toHaveText(formatted.split("\n"), { useInnerText: true });
+  expect(await editor.innerText()).toBe(formatted);
+  await expect(output(page)).toContainText("Hello Why is the sky blue?!");
+  await page.keyboard.press("Shift+Alt+f");
+  await expect(page.getByRole("status")).toHaveText("Template already formatted");
+  await page.keyboard.press("ControlOrMeta+z");
+  expect(await editor.innerText()).toBe(compact);
+  await page.keyboard.press("Shift+Alt+f");
+  expect(await editor.innerText()).toBe(formatted);
+  await output(page).getByText("Why is the sky blue?", { exact: true }).hover();
+  await expect(editor.locator(".j-focus").first()).toContainText("messages[1].content");
+});
+
+test("Shift+Option+F formats on a Mac even when the keyboard produces Ï", async ({ page, context }) => {
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Emulation.setUserAgentOverride", { userAgent: await page.evaluate(() => navigator.userAgent), platform: "MacIntel" });
+  await page.goto("./" + encodeShare({ template: "{{messages}}" }));
+  await page.reload();
+  const editor = page.getByLabel("Chat template", { exact: true });
+  await editor.press("ArrowRight");
+  await cdp.send("Input.dispatchKeyEvent", {
+    type: "keyDown", modifiers: 9, key: "Ï", code: "KeyF", windowsVirtualKeyCode: 70, text: "Ï",
+  });
+  await expect(editor).toHaveText("{{ messages }}");
+});
+
+test("a CRLF share link has the same JS prompt before Format, after it and after Undo", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const template = "{%if messages%}\r\n{{messages[0].content}}{%endif%}";
+  await page.goto("./" + encodeShare({ template, messages: [{ role: "user", content: "Hi" }] }));
+  await page.reload();
+  await page.getByRole("button", { name: "JS", exact: true }).click();
+  const check = async (source: string) => {
+    await expect(output(page).locator(".out:not(.opacity-60)")).toHaveText("Hi");
+    for (const [name, expected] of [["Copy template", source], ["Copy output", "Hi"]]) {
+      await page.getByRole("button", { name }).click();
+      await expect.poll(async () => (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n")).toBe(expected);
+    }
+  };
+  const normalized = template.replace("\r\n", "\n");
+  await check(normalized);
+  await page.getByRole("button", { name: "Format template" }).click();
+  await check("{% if messages %}\n    {{- messages[0].content }}\n{%- endif %}");
+  await page.getByLabel("Chat template", { exact: true }).press("ControlOrMeta+z");
+  await check(normalized);
+});
+
+test("an incomplete template stays untouched on Format", async ({ page }) => {
+  const template = "{%if messages%}{{messages[0].role}}";
+  await setTemplate(page, template);
+  await page.getByRole("button", { name: "Format template" }).click();
+  await expect(page.getByRole("status")).toContainText("Unclosed 'if' block");
+  expect(await page.getByLabel("Chat template", { exact: true }).innerText()).toBe(template);
+});
+
+test("block guides follow nested Jinja blocks and the cursor, even before formatting and on wrapped lines", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 850 });
+  await setTemplate(page, [
+    "{% for m in messages %}",
+    "{% if m.role == 'user' %}",
+    `{{- m.content | trim + '${"long text ".repeat(12)}' }}`,
+    "{%- else %}",
+    "{{- m.content }}",
+    "{%- endif %}",
+    "{% endfor %}",
+  ].join("\n"));
+  const editor = page.getByTestId("template-editor");
+  const guides = editor.locator(".j-guide");
+  const lines = editor.locator(".cm-line");
+  await expect(guides).toHaveCount(2);
+  await expect(guides.first()).toHaveClass(/j-guide-active/);
+  await lines.nth(3).click();
+  await expect(guides.last()).toHaveClass(/j-guide-active/);
+  await expect(guides.first()).not.toHaveClass(/j-guide-active/);
+  const outer = (await guides.first().boundingBox())!;
+  const inner = (await guides.last().boundingBox())!;
+  const body = (await lines.nth(2).boundingBox())!;
+  expect(outer.x).toBeLessThan(inner.x);
+  expect(inner.y).toBeLessThan(body.y);
+  expect(inner.y + inner.height).toBeGreaterThan(body.y + body.height);
+  await page.getByRole("button", { name: "Format template" }).click();
+  await expect.poll(async () => (await guides.last().boundingBox())!.x).toBeGreaterThan(inner.x);
+  await setTemplate(page, "{% if true %}\n".repeat(11) + "nested\n" + "{% endif %}\n".repeat(11));
+  await expect(guides).toHaveCount(11);
+  const positions = await guides.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().left));
+  expect(new Set(positions).size).toBe(11);
+  await setTemplate(page, "{{ 'no blocks here' }}");
+  await expect(guides).toHaveCount(0);
+});
+
+test("Select All highlights the middle rows of a formatted template at wide and narrow widths", async ({ page }) => {
+  await setTemplate(page, "{%if messages%}{%for m in messages%}{{m.content}}{%endfor%}{%endif%}");
+  await page.getByRole("button", { name: "Format template" }).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  const editor = page.getByTestId("template-editor");
+  const middle = editor.locator(".cm-selectionBackground").nth(1);
+  for (const width of [600, 136]) {
+    await editor.evaluate((node, px) => (node.style.width = `${px}px`), width);
+    await expect.poll(async () => {
+      const highlighted = (await middle.boundingBox())?.width ?? 0;
+      return highlighted > width / 2 && highlighted < width;
+    }).toBe(true);
+  }
+});
+
+test("a wrapped loop count cannot move the next block's guide onto the preceding row", async ({ page }) => {
+  const editor = page.getByTestId("template-editor");
+  // Allow the for tag to fit but force the following if onto the next row.
+  await page.addStyleTag({ content: ".cm-editor .cm-content.j-guides { flex: 0 0 49ch; }" });
+  await setTemplate(page, "{{ bos_token }}{% for message in messages %}{% if true %}x{% endif %}{% endfor %}");
+  await expect(editor.locator(".j-count")).toHaveText("×4");
+  const row = async (name: string) => (await editor.getByText(name, { exact: true }).boundingBox())!.y;
+  expect(await row("for")).toBeLessThan(await row("if"));
+  expect(await row("if")).toBe(await row("endif"));
+  await expect(editor.locator(".j-guide")).toHaveCount(1);
+});
+
+test("deeply indented code stays visible when the editor is narrowed", async ({ page }) => {
+  await setTemplate(page, "{%if true%}".repeat(4) + "{{messages[0].content|trim}}" + "{%endif%}".repeat(4));
+  await page.getByRole("button", { name: "Format template" }).click();
+  const editor = page.getByTestId("template-editor");
+  await expect(editor.locator(".j-guide")).toHaveCount(4);
+  await editor.evaluate((node) => (node.style.width = "136px"));
+  await expect(editor.locator(".j-filter")).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => editor.locator(".cm-scroller").evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+});
+
 test("the capability matrix tries every kind of conversation", async ({ page }) => {
   await pythonReady(page);
   await page.getByRole("tab", { name: /^Matrix/ }).click();
